@@ -43,6 +43,7 @@ from halo.models.introspection.unwrapping import (
 )
 from halo.models.moe.expert_layout import to_w13_w2_expert_adapter
 from halo.models.moe.expert_lora_spec import ExpertLoraSpec
+from halo.models.moe.family_specs import INKLING2_ATTENTION_LINEARS
 from halo.models.peft_adapters import tuner_adapter_param_ids
 from halo.runtime.collectives import broadcast_from_rank0, combine_across_ranks
 from halo.runtime.consensus import DeferredRankFailure, rank0_verdict
@@ -228,11 +229,18 @@ def _unservable_expert_lora(model: torch.nn.Module, config: Mapping, expert: Exp
     return reasons
 
 
+def _servable_adapter_modules(model_types: tuple[str, ...], client_cls) -> tuple[str, ...]:
+    """The dotted module suffixes ``client_cls`` serves on a model of ``model_types``."""
+    by_family = getattr(client_cls, "FAMILY_ADAPTER_SERVABLE_MODULES", {})
+    return next((by_family[each] for each in model_types if each in by_family), client_cls.ADAPTER_SERVABLE_MODULES)
+
+
 def _unservable_module_reason(name: str, model: torch.nn.Module, client_cls) -> str:
     model_types = config_model_types(getattr(base_transformers_model(model), "config", None))
+    servable = _servable_adapter_modules(model_types, client_cls)
     return (
         f"the adapted module {name!r} is not one {_resolve_server_name(model_types, client_cls)} serves "
-        f"({', '.join(client_cls.ADAPTER_SERVABLE_MODULES)} as plain linears)"
+        f"({', '.join(servable)} as plain linears)"
     )
 
 
@@ -272,11 +280,13 @@ def unservable_adapter_reasons(
     ):
         if config.get(flag):
             reasons.append(why)
+    model_types = config_model_types(getattr(base_transformers_model(model), "config", None))
+    servable_modules = _servable_adapter_modules(model_types, client_cls)
     unservable = next(
         (
             name
             for name in module_names
-            if not any(f".{name}".endswith(f".{servable}") for servable in client_cls.ADAPTER_SERVABLE_MODULES)
+            if not any(f".{name}".endswith(f".{servable}") for servable in servable_modules)
         ),
         None,
     )
@@ -357,9 +367,18 @@ def reject_unadaptable_model(model: torch.nn.Module, parallelism_config: Paralle
         )
 
 
+def _adapted_module_label(name: str) -> str:
+    """Target label for ``name``: keeps the two-segment ``<proj>.linear`` name for Inkling 2's wrapped attention
+    linears so ``q_proj.linear`` and ``o_proj.linear`` do not collapse onto bare ``linear``."""
+    for linear in INKLING2_ATTENTION_LINEARS:
+        if f".{name}".endswith(f".{linear}"):
+            return linear
+    return name.rsplit(".", 1)[-1]
+
+
 def build_adapter_serving(config: Mapping, module_names: Iterable[str]) -> AdapterServing:
     """How the engine serves the LoRA that ``config`` (a ``LoraConfig``'s fields) puts on the modules ``module_names``."""
-    modules = tuple(sorted({name.rsplit(".", 1)[-1] for name in module_names}))
+    modules = tuple(sorted({_adapted_module_label(name) for name in module_names}))
     return AdapterServing(rank=config["r"], scaling=_attention_lora_spec(config).scaling, modules=modules)
 
 

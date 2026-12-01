@@ -7,7 +7,7 @@ over the c10d store, so a slow startup is never bounded by the NCCL watchdog."""
 import logging
 import math
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from functools import partial
 from typing import Any, NamedTuple, TypeVar
@@ -21,6 +21,7 @@ from halo.environments.rollout_config import SAMPLER_FILTERS_OFF, RolloutConfig
 from halo.environments.rollouts.engine_wire import build_payload, capture_generation_tokens, turn_from_chat_completion
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 from halo.models.fp8_rollout import RolloutWeightPrecision
+from halo.models.moe.family_specs import INKLING2_LOOP
 from halo.runtime.consensus import refusal_text, store_run_on_rank0_raising_everywhere
 from halo.weight_sync.adapter_versions import ADAPTER_NAME_PREFIX
 from halo.weight_sync.clients.base import RUNTIME_ADAPTER_ROUTES_FACT, ServerFlags, WeightSyncClientBase
@@ -178,22 +179,33 @@ def _llama_4_scale_refusal(
     return f"{why}, so every token from position {parts} on is scored off-policy with no error, and {reach}. {remedy}"
 
 
+def _allows_upstream_adapter_server(client_cls: type[WeightSyncClientBase], needs: ServerRequirements) -> bool:
+    """Adapter-only runs for Inkling-2-Mini (``inkling2_loop``) serve from upstream
+    ``vllm/vllm-openai:inkling-2-mini``, which sets no ``VLLM_HALO_PATCHES`` and takes no base-weight push."""
+    return (
+        not needs.pushes_base
+        and client_cls.BACKEND_KEY in INKLING2_LOOP.adapter_sync_backends
+        and bool(set(needs.model_types).intersection(INKLING2_LOOP.model_types))
+    )
+
+
 def _server_flag_refusals(
     client_cls: type[WeightSyncClientBase], flags: ServerFlags, needs: ServerRequirements
 ) -> list[str]:
     """Each flag a run needs and a server reports wrong; a field the reply does not carry reads as unread."""
     refusals = []
     image = client_cls.image_for(needs.model_types)
-    if not flags.toolkit_image:
-        refusals.append(
-            f"it does not report the toolkit's image, so updates would land wrong with no error. "
-            f"{client_cls.image_remedy(needs.model_types)}"
-        )
-    elif image is not None and flags.engine_build != image.build:
-        refusals.append(
-            f"it is the toolkit image of engine build {flags.engine_build!r}, and this model is served from "
-            f"{image.tag} (engine build {image.build!r}) alone. {client_cls.image_remedy(needs.model_types)}"
-        )
+    if not _allows_upstream_adapter_server(client_cls, needs):
+        if not flags.toolkit_image:
+            refusals.append(
+                f"it does not report the toolkit's image, so updates would land wrong with no error. "
+                f"{client_cls.image_remedy(needs.model_types)}"
+            )
+        elif image is not None and flags.engine_build != image.build:
+            refusals.append(
+                f"it is the toolkit image of engine build {flags.engine_build!r}, and this model is served from "
+                f"{image.tag} (engine build {image.build!r}) alone. {client_cls.image_remedy(needs.model_types)}"
+            )
     for patch in sorted(needs.patches - flags.patches):
         effect = client_cls.MISSING_PATCH_EFFECTS.get(
             patch,
@@ -243,6 +255,22 @@ def _server_flag_refusals(
     return refusals
 
 
+def _missing_lora_target_modules(
+    client_cls: type[WeightSyncClientBase], modules: tuple[str, ...], served: Iterable[str]
+) -> list[str]:
+    """Engine target module names required by ``modules`` that ``served`` omits (``all`` covers every target)."""
+    served_set = set(served)
+    if "all" in served_set:
+        return []
+    aliases = getattr(client_cls, "ADAPTER_TARGET_MODULE_ALIASES", {})
+    missing = []
+    for module in sorted(set(modules)):
+        accepted = aliases.get(module, (module,))
+        if not served_set.intersection(accepted):
+            missing.append(accepted[0])
+    return sorted(set(missing))
+
+
 def _adapter_refusals(
     client_cls: type[WeightSyncClientBase], flags: ServerFlags, needs: AdapterRequirements, foreign: list[str]
 ) -> list[str]:
@@ -256,7 +284,7 @@ def _adapter_refusals(
     if (rank := facts.get("max_lora_rank")) is not None and int(rank) < needs.rank:
         refusals.append(f"its --max-lora-rank is {rank}, below the run's lora_r {needs.rank}.")
     served = facts.get("lora_target_modules")
-    if served is not None and "all" not in served and (missing := sorted(set(needs.modules) - set(served))):
+    if served is not None and (missing := _missing_lora_target_modules(client_cls, needs.modules, served)):
         refusals.append(
             f"its --lora-target-modules {sorted(served)} omit {missing}, which the engine would drop from the adapter "
             f"without a trace."

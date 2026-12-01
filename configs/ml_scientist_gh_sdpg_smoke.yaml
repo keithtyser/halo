@@ -1,0 +1,111 @@
+# Keyless GPU smoke config for Environmental GRPO + GH-OPD on Inkling-2-Mini (wrx90 2x RTX PRO 6000).
+# Disables White Circle teacher gating (`gh_require_whitecircle_clean: false`) so end-to-end GPU rollout,
+# adapter sync, MaxRL-GRPO, and GH-OPD reverse-KL backward can be smoke-tested before setting WHITECIRCLE_API_KEY.
+#
+# Launch:
+#   scripts/serve_inkling2_mini_vllm.sh start
+#
+#   CUDA_VISIBLE_DEVICES=0 torchrun --nproc_per_node=1 \
+#   scripts/training/grpo_environmental_gh_sdpg.py configs/ml_scientist_gh_sdpg_smoke.yaml
+
+# --- Model ---
+model_name_or_path: /home/keith/halo-scratch/models/Inkling-2-Mini
+pad_token: "<|endoftext|>"
+frozen_quantized_experts: true
+moe_balancing: none
+
+# --- LoRA (attention-only r=16, alpha=32 on text tower) ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- Environment (environment reward only for keyless smoke test) ---
+environment_type: ml_scientist
+max_turns: 8
+environment_kwargs:
+  sandbox_backend: local_venv
+  sandbox_python: /home/keith/venvs/ml_sandbox/bin/python
+  default_python_timeout_s: 25
+  max_python_timeout_s: 90
+  inject_problem_in_prompt: true
+
+rewards:
+  - source: environment
+    weight: 1.0
+
+# --- Rollout Server (vLLM adapter sync on GPU 1) ---
+rollout_server_url: http://127.0.0.1:8100
+model_name: /home/keith/halo-scratch/models/Inkling-2-Mini
+rollout_adapter_sync: true
+rollout_adapter_dir: /home/keith/halo-scratch/adapters-vllm-8100
+rollout_connection_timeout: 600.0
+request_timeout: 300.0
+rollout_actor_budget: 4
+max_concurrent_rollouts: 4
+rollout_temperature: 1.0
+rollout_top_p: 0.95
+rollout_max_tokens: 1536
+train_on_sampled_tokens: true
+enable_prefetch: false
+
+# --- Dataset ---
+dataset: /home/keith/halo-scratch/data/ml_train_prompts.jsonl
+test_size: null
+prompt_field: prompt
+context_fields:
+  - seed
+  - tier
+max_prompt_length: null
+remove_unused_columns: false
+
+# --- GRPO + MaxRL ---
+num_generations: 4
+use_maxrl: true
+scale_rewards: none
+beta: 0.02
+loss_type: dapo
+
+# --- Group Hindsight OPD (keyless smoke mode) ---
+gh_enabled: true
+gh_mode: dual
+gh_suboptimal_max_turns: 2
+gh_min_reward_gap: 0.05
+gh_max_brief_tokens: 350
+gh_require_whitecircle_clean: false
+gh_wc_reward_key: whitecircle
+
+sdpg_loss: reverse_kl
+sdpg_temperature: 1.0
+sdpg_beta_base: 0.25
+sdpg_beta_warmup_steps: 0
+sdpg_beta_decay_steps: 0
+
+# --- Training (1x 96 GB GPU) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 4
+use_chunked_grpo_logprobs: true
+max_train_row_tokens: 6144
+max_steps: 5
+learning_rate: 2.0e-05
+lr_scheduler_type: constant
+warmup_steps: 0
+weight_decay: 0.0
+max_grad_norm: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+seed: 42
+data_seed: 42
+
+# --- Output & Logging ---
+output_dir: /home/keith/halo-scratch/checkpoints/ml-scientist-inkling2-mini-gh-sdpg-smoke
+save_strategy: "no"
+logging_steps: 1
+logging_first_step: true
+log_phase_times: true
+save_completions: true
+report_to: none
+

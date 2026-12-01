@@ -131,8 +131,8 @@ def test_adapter_sync_is_validated_for_inkling2_on_vllm_alone():
         for cls in set(MOE_LAYER_MAP.values())
         if cls.FAMILY.adapter_sync_backends
     }
-    assert validated == {"EPInkling2MoELayer": ("vllm",)}
-    for model_type in ("inkling2", "inkling2_text"):
+    assert validated == {"EPInkling2MoELayer": ("vllm",), "EPInkling2LoopMoELayer": ("vllm",)}
+    for model_type in ("inkling2", "inkling2_text", "inkling2_loop", "inkling2_loop_text"):
         # Routed experts, as the release's config has, so the dense-tower check passes it.
         config = SimpleNamespace(model_type=model_type, num_experts=384)
         assert serves_family_as_adapter(config, "vllm") and not serves_family_as_adapter(config, "sglang")

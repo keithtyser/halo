@@ -3,7 +3,7 @@ packed broadcasts into a layerwise reload. The vllm package is never imported.""
 
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from typing import NoReturn
 
@@ -11,7 +11,7 @@ import requests
 import torch
 
 from halo.env import parse_flag
-from halo.models.moe.family_specs import INKLING2, INKLING2_ATTENTION_LINEARS
+from halo.models.moe.family_specs import INKLING2, INKLING2_ATTENTION_LINEARS, INKLING2_LOOP
 from halo.weight_sync.chunking import describe_chunk
 from halo.weight_sync.clients.base import (
     CLEANUP_TIMEOUT_S,
@@ -48,6 +48,9 @@ _STRICT_TOOL_CALLING_KEY = "VLLM_ENFORCE_STRICT_TOOL_CALLING"
 # Without it the server registers no runtime adapter route, and a load answers 404.
 _RUNTIME_LORA_KEY = "VLLM_ALLOW_RUNTIME_LORA_UPDATING"
 _TOKEN_ID_PREFIX = "token_id:"
+# Inkling 2 / Inkling-2-Mini text-attention projections under ``self_attn``; scoped so ``*_message_gate.down_proj``
+# and ``o_proj.gate_proj`` never match bare ``down_proj`` / ``gate_proj``.
+_INKLING2_SERVABLE_ATTENTION_MODULES = tuple(f"self_attn.{linear}" for linear in INKLING2_ATTENTION_LINEARS)
 
 
 class VLLMWeightSyncClient(WeightSyncClientBase):
@@ -113,6 +116,25 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
         "down_proj",
         *INKLING2_ATTENTION_LINEARS,
     )
+    # Family-specific servable module suffixes, overriding ``ADAPTER_SERVABLE_MODULES`` where a family carries
+    # non-servable linears that share bare names (e.g. Inkling-2-Mini's ``*_message_gate.down_proj``).
+    FAMILY_ADAPTER_SERVABLE_MODULES: Mapping[str, tuple[str, ...]] = dict.fromkeys(
+        (*INKLING2.model_types, *INKLING2_LOOP.model_types), _INKLING2_SERVABLE_ATTENTION_MODULES
+    )
+    # Adapted module suffix -> vLLM ``--lora-target-modules`` names covering it (packed parent first, then hub name),
+    # matching ``vllm.lora.utils.is_in_target_modules``.
+    ADAPTER_TARGET_MODULE_ALIASES: Mapping[str, tuple[str, ...]] = {
+        "q_proj.linear": ("qkvr", "wq_du"),
+        "k_proj.linear": ("qkvr", "wk_dv"),
+        "v_proj.linear": ("qkvr", "wv_dv"),
+        "relative_position_bias.linear": ("qkvr", "wr_du"),
+        "o_proj.linear": ("wo_ud",),
+        "q_proj": ("q_proj", "qkv_proj"),
+        "k_proj": ("k_proj", "qkv_proj"),
+        "v_proj": ("v_proj", "qkv_proj"),
+        "gate_proj": ("gate_proj", "gate_up_proj"),
+        "up_proj": ("up_proj", "gate_up_proj"),
+    }
     # Inkling 2's quantized experts take an adapter with Halo's source patch (docker/vllm/patches/patch_vllm_inkling2.py).
     ADAPTER_EXPERT_MODEL_TYPES = frozenset(INKLING2.model_types)
     UNSERVABLE_MODEL_TYPES = {
@@ -152,6 +174,7 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
         "max_lora_rank": ("lora_config", "max_lora_rank"),
         "max_loras_per_batch": ("lora_config", "max_loras"),
         "max_loaded_loras": ("lora_config", "max_cpu_loras"),
+        "lora_target_modules": ("lora_config", "target_modules"),
     }
     _INIT_LOG = "NCCL init: inference_ws={engine_ws}, master={master}:{port}, listening on {bind}"
     _READY_LOG = "NCCL weight transfer initialized"

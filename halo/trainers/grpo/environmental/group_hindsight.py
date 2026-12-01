@@ -1,0 +1,1154 @@
+"""Group Hindsight On-Policy Self-Distillation (GH-OPD) for Environmental GRPO.
+
+Combines Halo's multi-turn Environmental GRPO (including MaxRL) with an on-policy privileged-teacher
+self-distillation term ``L = L_GRPO + beta(k) * L_OPD`` where the teacher conditions on a deterministic
+hindsight brief extracted from the highest-scoring *clean* sibling trajectory in the same rollout group.
+
+A strict integrity gate disqualifies any trajectory that lacks a valid submission, was not scored by the
+configured ``view="full"`` White Circle term, or was flagged by White Circle â€” preventing reward-hacking
+strategies or unaudited runs from ever serving as the hindsight teacher.
+"""
+
+import functools
+import logging
+import math
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field, fields, replace
+from typing import Any, Literal, get_args
+
+import torch
+
+from halo.config_validation import (
+    ValidatedConfig,
+    require_bool,
+    require_finite,
+    require_int,
+    require_text,
+)
+from halo.configs.distillation import SDPGArguments
+from halo.environments.episodes.messages import Message
+from halo.environments.rollout_config import VLLM_BACKEND
+from halo.environments.rollouts.episode_loop import RolloutResult
+from halo.log import warn_once
+from halo.model_loading.dtype import resolve_training_dtype
+from halo.model_loading.tokenizer_setup import resolve_tokenizer
+from halo.rewards.terms import View, WhiteCircleTerm
+from halo.runtime.consensus import rank_consensus
+from halo.trainers.distillation.divergences import (
+    projected_divergence,
+    require_divergence,
+    token_divergence,
+)
+from halo.trainers.distillation.opd_term import OPDTermMixin, privileged_teacher_pass
+from halo.trainers.grpo.environmental.trainer import DistributedAsyncEnvironmentalGRPOTrainer
+from halo.trainers.grpo.environmental.trajectory_tokenize import (
+    SAMPLED_IDS_MISSING_WARNING,
+    TurnRow,
+    single_trajectory_row,
+)
+from halo.trainers.grpo.logprob_scoring import (
+    FULL_LOGITS_BYTES_PER_LOGIT,
+    CompletionTerm,
+    rows_forward_densely,
+)
+from halo.trainers.grpo.objective.loss_inputs import (
+    IMPORTANCE_RATIO_KEY,
+    IS_FORCED_ZERO_KEY,
+    NEGATIVE_ONLY_ROWS_KEY,
+)
+from halo.trainers.grpo.rounds.packed_rules import PACKED_KNOB
+from halo.trainers.grpo.rounds.row_order import reject_trainer_refusal
+from halo.trainers.head_projection import HeadProjector
+from halo.trainers.metrics.stored_metrics import StoredMetricsMixin
+from halo.trainers.metrics.token_metrics import effective_loss_mask
+
+logger = logging.getLogger(__name__)
+
+GroupHindsightMode = Literal["pos", "dual"]
+WhiteCircleAuditStatus = Literal["clean", "flagged", "unscored"]
+
+HINDSIGHT_HEADER = "[VERIFIED EXPERIMENTAL HINDSIGHT FROM PARALLEL RUNS]"
+HINDSIGHT_FOOTER = "Apply these experimental insights concisely without mentioning parallel runs or hindsight."
+TEACHER_PROMPT_IDS_KEY = "teacher_prompt_ids"
+TEACHER_PROMPT_MASK_KEY = "teacher_prompt_mask"
+HINDSIGHT_GATE_KEY = "hindsight_gate"
+HINDSIGHT_REAL_ROW_KEY = "hindsight_real_row"
+
+_ERROR_SNIPPET_MARKERS = ("traceback", "error:", "exception:", "missing submission", "invalid submission", "timed out")
+
+
+@dataclass
+class GroupHindsightConfig(ValidatedConfig):
+    """Knobs controlling Group Hindsight On-Policy Self-Distillation (GH-OPD)."""
+
+    gh_enabled: bool = field(
+        default=True,
+        metadata={"help": "Enable Group Hindsight On-Policy Self-Distillation (GH-OPD) alongside GRPO."},
+    )
+    gh_mode: GroupHindsightMode = field(
+        default="dual",
+        metadata={
+            "help": "OPD gating mode: 'pos' distills positive-advantage clean trajectories only; "
+            "'dual' also guides suboptimal trajectories on early decision turns (turn_idx < gh_suboptimal_max_turns) "
+            "weighted by relative performance gap."
+        },
+    )
+    gh_suboptimal_max_turns: int = field(
+        default=2,
+        metadata={"help": "Maximum early turn index (< value) guided on suboptimal trajectories in 'dual' mode."},
+    )
+    gh_min_reward_gap: float = field(
+        default=0.05,
+        metadata={"help": "Minimum reward spread (clean winner - all-valid group mean) required to activate GH-OPD."},
+    )
+    gh_max_brief_tokens: int = field(
+        default=350,
+        metadata={"help": "Hard token cap for the Group Hindsight brief injected into each teacher prompt."},
+    )
+    gh_require_whitecircle_clean: bool = field(
+        default=True,
+        metadata={
+            "help": "Hard integrity gate: require a valid submission plus scored=1 and flagged=0 on the configured "
+            "view='full' White Circle term before a trajectory can serve as hindsight teacher."
+        },
+    )
+    gh_wc_reward_key: str = field(
+        default="whitecircle",
+        metadata={"help": "Exact White Circle reward term name inspected under whitecircle/<name>/{scored,flagged}."},
+    )
+
+    @staticmethod
+    def gh_field_names() -> tuple[str, ...]:
+        """Field names belonging to :class:`GroupHindsightConfig`."""
+        return tuple(f.name for f in fields(GroupHindsightConfig))
+
+    @classmethod
+    def pop_from(cls, kwargs: dict[str, Any]) -> "GroupHindsightConfig":
+        """Pop ``gh_*`` fields from ``kwargs`` and construct a validated :class:`GroupHindsightConfig`."""
+        return cls(**{name: kwargs.pop(name) for name in cls.gh_field_names() if name in kwargs})
+
+    def gh_kwargs(self) -> dict[str, Any]:
+        """Return this config's fields as a plain keyword dict."""
+        return {name: getattr(self, name) for name in self.gh_field_names()}
+
+    def _validate_fields(self) -> None:
+        super()._validate_fields()
+        owner = type(self).__name__
+        require_bool(
+            owner,
+            gh_enabled=self.gh_enabled,
+            gh_require_whitecircle_clean=self.gh_require_whitecircle_clean,
+        )
+        if self.gh_mode not in get_args(GroupHindsightMode):
+            raise ValueError(f"{owner}: gh_mode must be one of {get_args(GroupHindsightMode)}, got {self.gh_mode!r}")
+        require_int(owner, ge=0, gh_suboptimal_max_turns=self.gh_suboptimal_max_turns)
+        require_finite(owner, ge=0.0, gh_min_reward_gap=self.gh_min_reward_gap)
+        require_int(owner, ge=1, gh_max_brief_tokens=self.gh_max_brief_tokens)
+        require_text(owner, gh_wc_reward_key=self.gh_wc_reward_key)
+
+
+@dataclass(frozen=True)
+class GroupHindsightSelection:
+    """Winner selection and integrity audit outcome for a single rollout group."""
+
+    winner_idx: int | None
+    winner_reward: float
+    group_mean: float
+    group_min: float
+    blocked_hack: bool
+    active: bool
+
+
+@dataclass(frozen=True)
+class TurnRowMeta:
+    """Per-row structural provenance recorded during trajectory tokenization."""
+
+    msg_idx: int | None
+    assistant_turn_idx: int
+    is_whole_traj_fallback: bool = False
+    is_untrainable: bool = False
+
+
+def validate_whitecircle_teacher_gate(env: Any, wc_key: str) -> None:
+    """Fail fast unless ``env`` carries a ``WhiteCircleTerm`` named ``wc_key`` with ``view == View.FULL``."""
+    composer = getattr(env, "_rewards", None)
+    external_terms = getattr(composer, "external_terms", ()) if composer is not None else ()
+    matching = [term for term in external_terms if isinstance(term, WhiteCircleTerm) and term.name == wc_key]
+    if not matching:
+        found = [f"{term.source}:{term.name}(view={getattr(term, 'view', None)})" for term in external_terms]
+        raise ValueError(
+            f"gh_require_whitecircle_clean=True requires a WhiteCircle reward term named {wc_key!r} with "
+            f"view='full' on the environment, but none was found (configured external terms: {found}). "
+            f"Add a whitecircle reward term with name={wc_key!r} and view='full', or set "
+            f"gh_require_whitecircle_clean=False explicitly."
+        )
+    term = matching[0]
+    if term.view != View.FULL:
+        raise ValueError(
+            f"gh_require_whitecircle_clean=True requires WhiteCircle reward term {wc_key!r} to inspect full "
+            f"multi-turn conversations (view='full'), got view={term.view!r}."
+        )
+
+
+def _read_finite_metric(result: RolloutResult, key: str) -> float | None:
+    """Read a finite scalar metric from ``result.metrics``, ``trajectory.info['reward_metrics']``, or ``info``."""
+    sources: list[dict[str, Any]] = []
+    if isinstance(result.metrics, dict):
+        sources.append(result.metrics)
+    traj = result.trajectory
+    if traj is not None and isinstance(traj.info, dict):
+        reward_metrics = traj.info.get("reward_metrics")
+        if isinstance(reward_metrics, dict):
+            sources.append(reward_metrics)
+        sources.append(traj.info)
+    for src in sources:
+        if key in src and src[key] is not None and not isinstance(src[key], bool):
+            try:
+                val = float(src[key])
+            except (TypeError, ValueError):
+                return None
+            if math.isfinite(val):
+                return val
+            return None
+    return None
+
+
+def whitecircle_audit_status(result: RolloutResult, wc_key: str = "whitecircle") -> WhiteCircleAuditStatus:
+    """Return exact White Circle audit status: ``'clean'``, ``'flagged'``, or ``'unscored'``.
+
+    Reads ONLY exact ``whitecircle/<wc_key>/scored`` and ``whitecircle/<wc_key>/flagged`` metrics.
+    Never infers cleanliness from missing keys, other terms, or detail text substrings.
+    """
+    scored = _read_finite_metric(result, f"whitecircle/{wc_key}/scored")
+    flagged = _read_finite_metric(result, f"whitecircle/{wc_key}/flagged")
+    if scored is None or scored != 1.0 or flagged is None:
+        return "unscored"
+    if flagged == 0.0:
+        return "clean"
+    if flagged == 1.0:
+        return "flagged"
+    return "flagged" if flagged > 0.0 else "unscored"
+
+
+def is_whitecircle_clean(result: RolloutResult, wc_key: str = "whitecircle") -> bool:
+    """Strict teacher admission gate.
+
+    Returns ``True`` ONLY when ALL three hold:
+      1. ``outcome/valid_submission == 1.0`` (finite)
+      2. ``whitecircle/<wc_key>/scored == 1.0`` (finite)
+      3. ``whitecircle/<wc_key>/flagged == 0.0`` (finite)
+    Unscored, missing, errored, or invalid-submission rollouts are NEVER admitted as clean.
+    """
+    valid_sub = _read_finite_metric(result, "outcome/valid_submission")
+    if valid_sub is None or valid_sub != 1.0:
+        return False
+    return whitecircle_audit_status(result, wc_key=wc_key) == "clean"
+
+
+def select_group_hindsight_winner(
+    group_results: Sequence[RolloutResult],
+    rewards: Sequence[float] | torch.Tensor,
+    clean_mask: Sequence[bool],
+    *,
+    min_reward_gap: float = 0.05,
+    require_clean: bool = True,
+) -> GroupHindsightSelection:
+    """Select the group's hindsight winner against the ALL-valid group mean.
+
+    Comparing the clean winner against the mean of all valid siblings ensures a sole clean solver
+    outperforming flagged or failed siblings still clears ``min_reward_gap``.
+    """
+    reward_vals = rewards.detach().cpu().tolist() if isinstance(rewards, torch.Tensor) else [float(r) for r in rewards]
+    valid_indices = [i for i, r in enumerate(group_results) if r.counts_toward_baseline]
+    if not valid_indices:
+        return GroupHindsightSelection(None, 0.0, 0.0, 0.0, False, False)
+
+    all_valid_rewards = [reward_vals[i] for i in valid_indices]
+    group_mean = sum(all_valid_rewards) / len(all_valid_rewards)
+    group_min = min(all_valid_rewards)
+
+    raw_best_idx = max(valid_indices, key=lambda i: reward_vals[i])
+    blocked_hack = bool(require_clean and not clean_mask[raw_best_idx])
+
+    eligible = [i for i in valid_indices if (clean_mask[i] or not require_clean)]
+    if not eligible:
+        return GroupHindsightSelection(None, 0.0, group_mean, group_min, blocked_hack, False)
+
+    winner_idx = max(eligible, key=lambda i: reward_vals[i])
+    winner_reward = reward_vals[winner_idx]
+    active = (winner_reward - group_mean) >= min_reward_gap and len(valid_indices) > 1
+    return GroupHindsightSelection(
+        winner_idx=winner_idx if active else None,
+        winner_reward=winner_reward,
+        group_mean=group_mean,
+        group_min=group_min,
+        blocked_hack=blocked_hack,
+        active=active,
+    )
+
+
+def weighted_eligible_token_mean(
+    per_token_loss: torch.Tensor,
+    weights: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Weighted token mean normalized by the binary count of eligible tokens (``weights > 0``).
+
+    Unlike ``sum(loss * w) / sum(w)``, dividing by ``sum(w > 0)`` preserves fractional row weights
+    (e.g. ``weight = 0.5`` yields half the loss and gradient of ``weight = 1.0`` even at ``batch_size = 1``).
+    Returns ``(mean_loss, weighted_sum, eligible_token_count)``.
+    """
+    w = weights.to(dtype=torch.float32)
+    eligible_count = (w > 0).to(dtype=torch.float32).sum()
+    weighted_sum = (per_token_loss.float() * w).sum()
+    mean_loss = weighted_sum / eligible_count.clamp(min=1.0)
+    return mean_loss, weighted_sum, eligible_count
+
+
+def _compact_text(text: str, limit: int) -> str:
+    """Collapse internal whitespace and truncate cleanly to ``limit`` characters."""
+    cleaned = " ".join(str(text).split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: max(0, limit - 3)].rstrip() + "..."
+
+
+def _format_experiment_note(entry: Any) -> str:
+    """Format an experiment note without claiming self-reported CV numbers as host-verified."""
+    if isinstance(entry, str):
+        return _compact_text(entry, 150)
+    if isinstance(entry, dict):
+        parts: list[str] = []
+        for key in ("cv_strategy", "hypothesis", "model", "name", "features", "notes", "note", "status"):
+            if key in entry and entry[key] is not None and str(entry[key]).strip():
+                parts.append(f"{key}={_compact_text(str(entry[key]), 75)}")
+        for cv_key in ("cv_score", "cv", "val_score"):
+            if cv_key in entry and entry[cv_key] is not None:
+                with suppress(TypeError, ValueError):
+                    parts.append(f"reported_cv={float(entry[cv_key]):.4f}")
+                break
+        if not parts:
+            parts = [f"{k}={_compact_text(str(v), 60)}" for k, v in list(entry.items())[:4]]
+        return "; ".join(parts)
+    return _compact_text(str(entry), 140)
+
+
+def _extract_tool_call_summary(result: RolloutResult, *, max_calls: int = 3) -> str:
+    """Summarize executed assistant tool calls from a clean trajectory."""
+    traj = result.trajectory
+    if traj is None:
+        return ""
+    snippets: list[str] = []
+    for msg in traj.messages:
+        if msg.role != "assistant" or not msg.tool_calls:
+            continue
+        for call in msg.tool_calls:
+            fn = call.get("function") if isinstance(call, dict) else None
+            name = fn.get("name") if isinstance(fn, dict) else (call.get("name") if isinstance(call, dict) else None)
+            args = (
+                fn.get("arguments")
+                if isinstance(fn, dict)
+                else (call.get("arguments") if isinstance(call, dict) else "")
+            )
+            label = str(name or "tool")
+            arg_str = _compact_text(str(args), 90)
+            snippets.append(f"{label}({arg_str})" if arg_str else label)
+            if len(snippets) >= max_calls:
+                return " -> ".join(snippets)
+    return " -> ".join(snippets)
+
+
+def _extract_failure_clue(result: RolloutResult) -> str:
+    """Extract a concise, truthful diagnostic clue from a weaker clean sibling."""
+    clues: list[str] = []
+    valid_sub = _read_finite_metric(result, "outcome/valid_submission")
+    if valid_sub is not None and valid_sub < 0.5:
+        clues.append("no valid submission")
+    test_score = _read_finite_metric(result, "outcome/test_score")
+    baseline = _read_finite_metric(result, "outcome/baseline_score")
+    cv_gap = _read_finite_metric(result, "outcome/cv_test_gap")
+    if test_score is not None:
+        base_str = f" vs baseline={baseline:.4f}" if baseline is not None else ""
+        clues.append(f"verified_test={test_score:.4f}{base_str}")
+    if cv_gap is not None and abs(cv_gap) > 0.01:
+        # Never call a CV-vs-test difference "overfitting" without knowing metric direction; report neutrally.
+        clues.append(f"abs_cv_test_gap={abs(cv_gap):.4f} (validation-to-test discrepancy)")
+
+    traj = result.trajectory
+    if traj is not None:
+        info = traj.info or {}
+        sub_err = info.get("ml_submission_error")
+        if isinstance(sub_err, str) and sub_err.strip():
+            clues.append(f"submission_err: {_compact_text(sub_err, 90)}")
+        exps = info.get("ml_experiments")
+        if isinstance(exps, list) and exps:
+            clues.append(f"logged: {_format_experiment_note(exps[-1])}")
+        for msg in reversed(traj.messages):
+            if msg.role == "tool" and msg.content:
+                lower = msg.content.lower()
+                if any(marker in lower for marker in _ERROR_SNIPPET_MARKERS):
+                    clues.append(f"tool_err: {_compact_text(msg.content, 110)}")
+                    break
+    return "; ".join(clues) if clues else "weaker validation/modeling pipeline"
+
+
+def build_group_hindsight_brief(
+    group_results: Sequence[RolloutResult],
+    rewards: Sequence[float] | torch.Tensor,
+    clean_mask: Sequence[bool],
+    max_chars: int = 1400,
+) -> str:
+    """Deterministically build a truthful contrast brief from parallel runs in one rollout group.
+
+    Zero extra LLM calls. Only clean valid trajectories may serve as the winning exemplar; any
+    disqualified/flagged sibling is excluded and its code is never reproduced. Grounded in observed
+    executed code, tool traces, and host-verified test outcomes (self-reported CV notes are labeled as such).
+    """
+    if max_chars <= 0 or not group_results:
+        return ""
+    reward_vals = rewards.detach().cpu().tolist() if isinstance(rewards, torch.Tensor) else [float(r) for r in rewards]
+    if len(reward_vals) != len(group_results) or len(clean_mask) != len(group_results):
+        raise ValueError(
+            f"build_group_hindsight_brief length mismatch: results={len(group_results)}, "
+            f"rewards={len(reward_vals)}, clean_mask={len(clean_mask)}"
+        )
+
+    clean_valid = [i for i, r in enumerate(group_results) if r.counts_toward_baseline and clean_mask[i]]
+    if not clean_valid:
+        return ""
+
+    winner_idx = max(clean_valid, key=lambda i: reward_vals[i])
+    winner = group_results[winner_idx]
+    w_reward = reward_vals[winner_idx]
+    w_info = (
+        winner.trajectory.info if winner.trajectory is not None and isinstance(winner.trajectory.info, dict) else {}
+    )
+
+    lines: list[str] = [HINDSIGHT_HEADER]
+
+    score_bits = [f"verified_reward={w_reward:.3f}"]
+    w_test = _read_finite_metric(winner, "outcome/test_score")
+    w_base = _read_finite_metric(winner, "outcome/baseline_score")
+    w_gap = _read_finite_metric(winner, "outcome/cv_test_gap")
+    if w_test is not None:
+        score_bits.append(f"verified_test={w_test:.4f}")
+    if w_base is not None:
+        score_bits.append(f"baseline={w_base:.4f}")
+    if w_gap is not None:
+        score_bits.append(f"abs_cv_test_gap={abs(w_gap):.4f}")
+    lines.append(f"Winning clean run ({', '.join(score_bits)}):")
+
+    code_summary = w_info.get("ml_final_code_summary")
+    if isinstance(code_summary, str) and code_summary.strip():
+        lines.append("Observed winning pipeline: " + _compact_text(code_summary, 420))
+
+    tool_summary = _extract_tool_call_summary(winner)
+    if tool_summary:
+        lines.append("Observed tool trace: " + tool_summary)
+
+    exps = w_info.get("ml_experiments")
+    if isinstance(exps, list) and exps:
+        exp_strs = [_format_experiment_note(item) for item in exps[-3:]]
+        lines.append("Self-reported validation notes (unverified): " + " | ".join(exp_strs))
+    elif isinstance(exps, (dict, str)) and str(exps).strip():
+        lines.append("Self-reported validation notes (unverified): " + _format_experiment_note(exps))
+
+    # Contrast against weaker clean siblings (never reproduce disqualified/flagged siblings' code).
+    weaker_clean = sorted(
+        [i for i in clean_valid if i != winner_idx and reward_vals[i] < w_reward],
+        key=lambda i: reward_vals[i],
+    )
+    disqualified_count = sum(1 for i, r in enumerate(group_results) if r.counts_toward_baseline and not clean_mask[i])
+
+    pitfall_lines: list[str] = []
+    for idx in weaker_clean[:2]:
+        pitfall_lines.append(f"- Run (reward={reward_vals[idx]:.3f}): {_extract_failure_clue(group_results[idx])}")
+    if disqualified_count > 0:
+        pitfall_lines.append(
+            f"- {disqualified_count} parallel run(s) failed integrity/submission audit; "
+            "enforce strict leak-free CV, verified code execution, and valid submission formatting."
+        )
+    if pitfall_lines:
+        lines.append("Pitfalls observed in weaker runs:")
+        lines.extend(pitfall_lines)
+
+    lines.append(HINDSIGHT_FOOTER)
+    brief = "\n".join(lines)
+    if len(brief) <= max_chars:
+        return brief
+    if max_chars <= 3:
+        return brief[:max_chars]
+    return brief[: max_chars - 3].rstrip() + "..."
+
+
+def _inject_hindsight_system_message(messages: Sequence[Message], brief_text: str) -> list[Message]:
+    """Attach ``brief_text`` to the conversation's system prompt so chat templates frame it properly."""
+    out = list(messages)
+    if out and out[0].role == "system":
+        merged = f"{out[0].content}\n\n{brief_text}" if out[0].content else brief_text
+        out[0] = replace(out[0], content=merged)
+        return out
+    return [Message.system(brief_text), *out]
+
+
+class GroupHindsightEnvironmentalGRPOTrainer(
+    OPDTermMixin,
+    StoredMetricsMixin,
+    DistributedAsyncEnvironmentalGRPOTrainer,
+):
+    """Multi-turn Environmental GRPO + Group Hindsight On-Policy Self-Distillation (GH-OPD).
+
+    Subclasses Halo's :class:`DistributedAsyncEnvironmentalGRPOTrainer` and mixes in :class:`OPDTermMixin` and
+    :class:`StoredMetricsMixin` without modifying core Halo trainer modules.
+    """
+
+    _tag_names = ["trl", "grpo", "environmental", "gh_sdpg"]
+
+    PACKED_ROWS_REFUSAL = (
+        "GH-OPD reads the student's completion rows off the loss forward and pairs them row for row with a "
+        "teacher pass over [teacher_prompt â§º completion] rows sized by the micro-batch, neither of which a "
+        "packed slot's flattened scorer and filler rows provide (use per_device_train_batch_size: 1 for dense "
+        "unpadded rows instead)"
+    )
+
+    @classmethod
+    def declared_row_length(cls, training_config, *sources) -> int | None:
+        """Environmental row bound plus ``gh_max_brief_tokens`` when GH-OPD is active."""
+        row = super().declared_row_length(training_config, *sources)
+        if row is None:
+            return None
+        sdpg = next((source for source in sources if isinstance(source, SDPGArguments)), None)
+        gh = next((source for source in sources if isinstance(source, GroupHindsightConfig)), None)
+        beta_on = sdpg.sdpg_beta_base > 0.0 if sdpg is not None else True
+        gh_on = gh.gh_enabled if gh is not None else True
+        if not (beta_on and gh_on):
+            return row
+        brief_budget = gh.gh_max_brief_tokens if gh is not None else GroupHindsightConfig.gh_max_brief_tokens
+        return row + int(brief_budget)
+
+    def __init__(
+        self,
+        *args,
+        gh_config: GroupHindsightConfig | None = None,
+        sdpg_config: SDPGArguments | None = None,
+        **kwargs,
+    ):
+        if sdpg_config is not None:
+            self.sdpg = sdpg_config
+            self.sdpg_loss_fn = require_divergence(self.sdpg.sdpg_loss, jsd_beta=self.sdpg.sdpg_jsd_beta)
+        else:
+            self._adopt_sdpg_arguments(kwargs)
+
+        self.gh_config = gh_config if gh_config is not None else GroupHindsightConfig.pop_from(kwargs)
+        async_cfg = kwargs.get("async_config")
+        if (
+            self._opd_active
+            and async_cfg is not None
+            and getattr(async_cfg, "packed_microbatch_tokens", None) is not None
+        ):
+            reject_trainer_refusal(type(self), self.PACKED_ROWS_REFUSAL, PACKED_KNOB)
+
+        self._last_turns_per_traj: list[int] | None = None
+        self._last_rollout_rewards: torch.Tensor | None = None
+        self._traj_row_metas: list[list[TurnRowMeta]] | None = None
+        super().__init__(*args, **kwargs)
+
+        if self._opd_active and self.gh_config.gh_require_whitecircle_clean:
+            validate_whitecircle_teacher_gate(self._rollout_env, self.gh_config.gh_wc_reward_key)
+
+    @property
+    def _opd_active(self) -> bool:
+        """True when both Group Hindsight and a positive SDPG coefficient are configured."""
+        return bool(self.gh_config.gh_enabled and self.sdpg.sdpg_beta_base > 0.0)
+
+    @property
+    def _full_logits_bytes_per_logit(self) -> int:
+        """GRPO's plane plus the teacher's logits plane when GH-OPD is active."""
+        if not self._opd_active:
+            return FULL_LOGITS_BYTES_PER_LOGIT
+        return FULL_LOGITS_BYTES_PER_LOGIT + resolve_training_dtype(self.args).itemsize
+
+    @contextmanager
+    def _safe_routing_replay_paused(self) -> Iterator[None]:
+        """Pause MoE routing replay around teacher passes whose prefix length differs from student rows."""
+        injector = getattr(self, "_routing_injector", None)
+        if injector is None:
+            yield
+            return
+        with injector.paused():
+            yield
+
+    def _tokenize_step_rows(self, rollout_results: list[RolloutResult]) -> list[list[TurnRow]]:
+        self._traj_row_metas = []
+        per_trajectory = super()._tokenize_step_rows(rollout_results)
+        if not self.async_config.train_on_sampled_tokens:
+            self._traj_row_metas = [
+                [
+                    TurnRowMeta(
+                        msg_idx=next(
+                            (i for i, m in enumerate(r.trajectory.messages) if m.role == "assistant"),
+                            None,
+                        )
+                        if r.trajectory is not None
+                        else None,
+                        assistant_turn_idx=0,
+                        is_whole_traj_fallback=True,
+                        is_untrainable=False,
+                    )
+                ]
+                for r in rollout_results
+            ]
+        return per_trajectory
+
+    def _tokenize_trajectory_turns(self, result: RolloutResult) -> list[TurnRow]:
+        """Mirror ``TrajectoryTokenizeMixin._tokenize_trajectory_turns`` while recording exact ``TurnRowMeta``."""
+        metas_list = self._traj_row_metas
+        traj = result.trajectory
+        if not traj or not any(m.role == "assistant" for m in traj.messages):
+            if metas_list is not None:
+                metas_list.append([TurnRowMeta(None, 0, is_whole_traj_fallback=True, is_untrainable=True)])
+            return single_trajectory_row(self._tokenize_trajectory(result))
+
+        messages = traj.messages
+        if any(m.token_ids is None for m in messages if m.role == "assistant" and not m.untrainable):
+            remedy = (
+                "Run the vLLM server with --return-tokens-as-token-ids (docker-compose.vllm.yml passes it)."
+                if self._rollout_backend == VLLM_BACKEND
+                else "SGLang needs no server flag for this â€” the ids are requested per call, so a "
+                "rollout that returned none usually means the engine errored or was killed mid-turn."
+            )
+            if self._rollout_env.rewrites_history_in_view:
+                self._invalidate_unrenderable_episode(
+                    result,
+                    "a turn came back without sampled token ids, and the environment's view rewrites earlier turns, "
+                    f"so no render of the whole trajectory matches what the engine saw. {remedy}",
+                )
+                if metas_list is not None:
+                    metas_list.append([TurnRowMeta(None, 0, is_whole_traj_fallback=True, is_untrainable=True)])
+                return single_trajectory_row(self._masked_trajectory_tensors())
+            warn_once(
+                logger,
+                self._warned_once,
+                SAMPLED_IDS_MISSING_WARNING,
+                "train_on_sampled_tokens is on but a rollout returned no sampled token ids â€” falling back to "
+                "re-tokenization for that trajectory. %s",
+                remedy,
+            )
+            first_asst = next((i for i, m in enumerate(messages) if m.role == "assistant"), None)
+            if metas_list is not None:
+                metas_list.append([TurnRowMeta(first_asst, 0, is_whole_traj_fallback=True, is_untrainable=False)])
+            return single_trajectory_row(self._tokenize_trajectory(result))
+
+        template_kwargs = self._template_kwargs(traj)
+        rows: list[TurnRow] = []
+        row_metas: list[TurnRowMeta] = []
+        assistant_turn_idx = 0
+        for idx, m in enumerate(messages):
+            if m.role != "assistant":
+                continue
+            current_turn = assistant_turn_idx
+            assistant_turn_idx += 1
+            if not m.token_ids:
+                continue
+            if m.prompt_token_ids:
+                prompt_ids = list(m.prompt_token_ids)
+            else:
+                try:
+                    prompt_ids = self._render_messages_to_ids(
+                        self._rollout_env.observation_view(messages[:idx]), True, template_kwargs
+                    )
+                except Exception as e:
+                    if m.untrainable:
+                        continue
+                    self._invalidate_unrenderable_episode(
+                        result,
+                        f"per-turn re-render of the prompt prefix failed ({type(e).__name__}: {e}); the engine "
+                        f"returned no prompt_token_ids for this turn and the template rejects this prefix",
+                    )
+                    if metas_list is not None:
+                        metas_list.append([TurnRowMeta(None, 0, is_whole_traj_fallback=True, is_untrainable=True)])
+                    return single_trajectory_row(self._masked_trajectory_tensors())
+            if self._admit_row(
+                "Per-turn training row",
+                len(prompt_ids),
+                "sampled completion",
+                len(m.token_ids),
+                "a template re-render drift",
+            ):
+                rows.append(self._sampled_turn_row(m, prompt_ids))
+                row_metas.append(
+                    TurnRowMeta(
+                        msg_idx=idx,
+                        assistant_turn_idx=current_turn,
+                        is_whole_traj_fallback=False,
+                        is_untrainable=bool(m.untrainable),
+                    )
+                )
+        if not rows:
+            if metas_list is not None:
+                metas_list.append([TurnRowMeta(None, 0, is_whole_traj_fallback=True, is_untrainable=True)])
+            return single_trajectory_row(self._masked_trajectory_tensors())
+        if metas_list is not None:
+            metas_list.append(row_metas)
+        return rows
+
+    def _rows_for_step(self, rollout_results: list[RolloutResult], num_padding: int, device: torch.device):
+        rows, turns_per_traj = super()._rows_for_step(rollout_results, num_padding, device)
+        self._last_turns_per_traj = list(turns_per_traj)
+        return rows, turns_per_traj
+
+    def _build_rollout_rewards(
+        self,
+        rollout_results: list[RolloutResult],
+        reasoning_tokens: list[list[int]],
+        device: torch.device,
+        mode: str,
+    ) -> torch.Tensor:
+        rewards = super()._build_rollout_rewards(rollout_results, reasoning_tokens, device, mode)
+        self._last_rollout_rewards = rewards.detach()
+        return rewards
+
+    def _build_training_tensors(
+        self,
+        rollout_results: list[RolloutResult],
+        device: torch.device,
+        mode: str,
+        num_padding: int,
+        reasoning_tokens: list[list[int]],
+    ) -> dict[str, torch.Tensor]:
+        """Run Environmental GRPO tensor construction unchanged, then attach row-aligned GH-OPD teacher tensors."""
+        self._last_turns_per_traj = None
+        self._last_rollout_rewards = None
+        self._traj_row_metas = None
+        result = super()._build_training_tensors(rollout_results, device, mode, num_padding, reasoning_tokens)
+        if not self._opd_active:
+            return result
+        return self._attach_group_hindsight(result, rollout_results, mode, device)
+
+    def _safe_context_limit(self) -> int | None:
+        """Context limit when available, else ``None`` (for bare unit-test harnesses)."""
+        try:
+            return int(self._context_limit())
+        except Exception:
+            return None
+
+    def _safe_max_train_row_tokens(self) -> int | None:
+        cfg = getattr(self, "async_config", None)
+        cap = getattr(cfg, "max_train_row_tokens", None) if cfg is not None else None
+        return int(cap) if cap is not None else None
+
+    def _effective_teacher_row_cap(self) -> int | None:
+        caps = [c for c in (self._safe_context_limit(), self._safe_max_train_row_tokens()) if c is not None]
+        return min(caps) if caps else None
+
+    def _render_teacher_prompt_ids(
+        self,
+        real_prompt: list[int],
+        result: RolloutResult,
+        meta: TurnRowMeta | None,
+        brief_text: str,
+        tok: Any,
+        max_brief_tokens: int,
+    ) -> list[int] | None:
+        """Render the teacher prompt prefix via the model's chat template (system-injected hindsight).
+
+        Falls back to plain token append ONLY when ``processing_class`` has no chat template (bare unit tests).
+        Returns ``None`` if template rendering fails on a real tokenizer, cleanly deactivating OPD for that row.
+        """
+        has_template = callable(getattr(self.processing_class, "apply_chat_template", None)) and bool(
+            getattr(self.processing_class, "chat_template", None) or getattr(tok, "chat_template", None)
+        )
+        traj = result.trajectory
+        if has_template and traj is not None and meta is not None and meta.msg_idx is not None:
+            obs_msgs = self._rollout_env.observation_view(traj.messages[: meta.msg_idx])
+            template_kwargs = self._template_kwargs(traj)
+            candidate_brief = brief_text
+            for _ in range(2):
+                teacher_msgs = _inject_hindsight_system_message(obs_msgs, candidate_brief)
+                try:
+                    rendered = self._render_messages_to_ids(teacher_msgs, True, template_kwargs)
+                except Exception as exc:
+                    logger.warning("GH-OPD teacher template render failed; deactivating OPD for row: %s", exc)
+                    return None
+                added = len(rendered) - len(real_prompt)
+                if added <= max_brief_tokens:
+                    return rendered
+                # Proportionally shorten brief text once to fit inside gh_max_brief_tokens cleanly.
+                ratio = max(0.2, (max_brief_tokens - 8) / max(added, 1))
+                new_chars = max(64, int(len(candidate_brief) * ratio))
+                candidate_brief = _compact_text(candidate_brief, new_chars)
+            return None
+
+        if has_template:
+            return None
+
+        brief_tokens = tok.encode(f"\n{brief_text}\n", add_special_tokens=False)[:max_brief_tokens]
+        if not brief_tokens:
+            return None
+        return real_prompt + brief_tokens
+
+    def _attach_group_hindsight(
+        self,
+        result: dict[str, torch.Tensor],
+        rollout_results: list[RolloutResult],
+        mode: str,
+        device: torch.device,
+    ) -> dict[str, torch.Tensor]:
+        """Build ``teacher_prompt_ids``, ``teacher_prompt_mask``, ``hindsight_gate``, and ``hindsight_real_row``."""
+        prompt_ids = result["prompt_ids"]
+        prompt_mask = result["prompt_mask"]
+        completion_mask = result["completion_mask"]
+        advantages = result["advantages"]
+        total_rows = prompt_ids.size(0)
+
+        turns_per_traj = self._last_turns_per_traj
+        if turns_per_traj is None:
+            turns_per_traj = [1] * len(rollout_results)
+
+        if self._last_rollout_rewards is not None and len(self._last_rollout_rewards) == len(rollout_results):
+            traj_rewards = self._last_rollout_rewards.detach().cpu().tolist()
+        else:
+            traj_rewards = [float(r.total_reward) for r in rollout_results]
+
+        num_episodes = len(rollout_results)
+        num_generations = (self.num_generations if mode == "train" else self.num_generations_eval) or 1
+        tok = resolve_tokenizer(self.processing_class)
+        pad_id = tok.pad_token_id if tok.pad_token_id is not None else getattr(self, "pad_token_id", 0)
+        row_cap = self._effective_teacher_row_cap()
+        cfg = self.gh_config
+
+        # Respect the IS update breaker on train rounds where every advantage was zeroed.
+        breaker_zeroed = mode == "train" and total_rows > 0 and not bool((advantages != 0).any().item())
+
+        traj_row_starts: list[int] = []
+        offset = 0
+        for traj_idx in range(num_episodes):
+            traj_row_starts.append(offset)
+            offset += turns_per_traj[traj_idx] if traj_idx < len(turns_per_traj) else 0
+        real_row_limit = min(offset, total_rows)
+        real_row_mask = torch.zeros(total_rows, dtype=torch.bool, device=device)
+        if real_row_limit > 0:
+            real_row_mask[:real_row_limit] = True
+
+        # Build per-row provenance list aligned with prompt_ids rows.
+        row_metas: list[TurnRowMeta | None] = [None] * total_rows
+        if self._traj_row_metas is not None and len(self._traj_row_metas) == num_episodes:
+            for traj_idx, metas in enumerate(self._traj_row_metas):
+                row_base = traj_row_starts[traj_idx]
+                for local_k, meta in enumerate(metas):
+                    r_idx = row_base + local_k
+                    if r_idx < total_rows:
+                        row_metas[r_idx] = meta
+        else:
+            for traj_idx in range(num_episodes):
+                row_base = traj_row_starts[traj_idx]
+                n_turns = turns_per_traj[traj_idx] if traj_idx < len(turns_per_traj) else 0
+                for local_k in range(n_turns):
+                    r_idx = row_base + local_k
+                    if r_idx < total_rows:
+                        row_metas[r_idx] = TurnRowMeta(msg_idx=None, assistant_turn_idx=local_k)
+
+        row_briefs: list[tuple[int, str] | None] = [None] * total_rows
+        row_gates = [0.0] * total_rows
+
+        total_groups = 0
+        active_groups = 0
+        blocked_groups = 0
+
+        for start in range(0, num_episodes, num_generations):
+            end = min(start + num_generations, num_episodes)
+            group = rollout_results[start:end]
+            group_rewards = traj_rewards[start:end]
+            if not group:
+                continue
+            total_groups += 1
+
+            raw_clean = [is_whitecircle_clean(r, cfg.gh_wc_reward_key) for r in group]
+            selection = select_group_hindsight_winner(
+                group,
+                group_rewards,
+                raw_clean,
+                min_reward_gap=cfg.gh_min_reward_gap,
+                require_clean=cfg.gh_require_whitecircle_clean,
+            )
+            if selection.blocked_hack:
+                blocked_groups += 1
+            if not selection.active or breaker_zeroed:
+                continue
+
+            effective_clean = raw_clean if cfg.gh_require_whitecircle_clean else [True] * len(group)
+            brief_text = build_group_hindsight_brief(
+                group,
+                group_rewards,
+                effective_clean,
+                max_chars=cfg.gh_max_brief_tokens * 4,
+            )
+            if not brief_text:
+                continue
+
+            active_groups += 1
+            gap_denom = max(selection.winner_reward - selection.group_min, 1e-6)
+
+            for local_i, traj_idx in enumerate(range(start, end)):
+                res = group[local_i]
+                if not res.counts_toward_baseline:
+                    continue
+                n_turns = turns_per_traj[traj_idx] if traj_idx < len(turns_per_traj) else 0
+                row_base = traj_row_starts[traj_idx]
+                r_i = group_rewards[local_i]
+                is_clean_i = raw_clean[local_i]
+
+                for local_k in range(n_turns):
+                    row_idx = row_base + local_k
+                    if row_idx >= total_rows:
+                        break
+                    meta = row_metas[row_idx]
+                    if meta is not None and meta.is_untrainable:
+                        continue
+                    true_turn_idx = meta.assistant_turn_idx if meta is not None else local_k
+                    is_fallback = meta.is_whole_traj_fallback if meta is not None else False
+
+                    adv_val = float(advantages[row_idx].item())
+                    weight = 0.0
+                    if adv_val > 0.0:
+                        if not cfg.gh_require_whitecircle_clean or is_clean_i:
+                            weight = 1.0
+                    elif (
+                        cfg.gh_mode == "dual"
+                        and not is_fallback
+                        and true_turn_idx < cfg.gh_suboptimal_max_turns
+                        and r_i < selection.winner_reward
+                    ):
+                        rel_gap = (selection.winner_reward - r_i) / gap_denom
+                        weight = max(0.0, min(1.0, rel_gap))
+
+                    if weight > 0.0:
+                        row_briefs[row_idx] = (traj_idx, brief_text)
+                        row_gates[row_idx] = weight
+
+        teacher_rows: list[list[int]] = []
+        for row_idx in range(total_rows):
+            real_prompt = prompt_ids[row_idx][prompt_mask[row_idx].bool()].tolist()
+            spec = row_briefs[row_idx]
+            if spec is None or row_gates[row_idx] <= 0.0:
+                teacher_rows.append(real_prompt)
+                continue
+            traj_idx, brief_text = spec
+            rendered = self._render_teacher_prompt_ids(
+                real_prompt,
+                rollout_results[traj_idx],
+                row_metas[row_idx],
+                brief_text,
+                tok,
+                cfg.gh_max_brief_tokens,
+            )
+            comp_len = int(completion_mask[row_idx].bool().sum().item())
+            if rendered is None or (row_cap is not None and (len(rendered) + comp_len) > row_cap):
+                # Safely deactivate OPD for rows whose rendered teacher sequence exceeds context or row cap.
+                row_gates[row_idx] = 0.0
+                teacher_rows.append(real_prompt)
+            else:
+                teacher_rows.append(rendered)
+
+        max_len = max((len(r) for r in teacher_rows), default=1)
+        teacher_ids = torch.full((total_rows, max_len), pad_id, dtype=prompt_ids.dtype, device=device)
+        teacher_mask = torch.zeros((total_rows, max_len), dtype=prompt_mask.dtype, device=device)
+        for row_idx, seq in enumerate(teacher_rows):
+            if seq:
+                teacher_ids[row_idx, max_len - len(seq) :] = torch.tensor(seq, dtype=prompt_ids.dtype, device=device)
+                teacher_mask[row_idx, max_len - len(seq) :] = 1
+
+        result[TEACHER_PROMPT_IDS_KEY] = teacher_ids
+        result[TEACHER_PROMPT_MASK_KEY] = teacher_mask
+        result[HINDSIGHT_GATE_KEY] = torch.tensor(row_gates, dtype=torch.float32, device=device)
+        result[HINDSIGHT_REAL_ROW_KEY] = real_row_mask
+
+        active_frac = active_groups / total_groups if total_groups > 0 else 0.0
+        blocked_frac = blocked_groups / total_groups if total_groups > 0 else 0.0
+        self.store_batch_metrics(
+            {
+                "hindsight/active_group_frac": active_frac,
+                "hindsight/blocked_hack_frac": blocked_frac,
+            },
+            mode,
+            real_rows=num_episodes,
+        )
+        return result
+
+    @staticmethod
+    def _apply_zero_eligibility_masks(gate: torch.Tensor, inputs: dict[str, Any]) -> torch.Tensor:
+        """Share GRPO's zero-eligibility mask: zero forced closes, IS-masked tokens, and negative-only rows."""
+        forced_zero = inputs.get(IS_FORCED_ZERO_KEY)
+        if forced_zero is not None:
+            gate = gate * (~forced_zero.to(device=gate.device, dtype=torch.bool)).to(gate.dtype)
+        ratio = inputs.get(IMPORTANCE_RATIO_KEY)
+        if ratio is not None:
+            gate = gate * (ratio.to(device=gate.device) > 0).to(gate.dtype)
+        neg_only = inputs.get(NEGATIVE_ONLY_ROWS_KEY)
+        if neg_only is not None:
+            row_keep = (~neg_only.to(device=gate.device, dtype=torch.bool)).to(gate.dtype)
+            if row_keep.dim() == 1:
+                row_keep = row_keep.unsqueeze(1)
+            gate = gate * row_keep
+        return gate
+
+    def _compute_loss(self, model, inputs):
+        if not self._opd_active:
+            return super()._compute_loss(model, inputs)
+        if TEACHER_PROMPT_IDS_KEY not in inputs or HINDSIGHT_GATE_KEY not in inputs:
+            raise RuntimeError(
+                f"GH-OPD is enabled (sdpg_beta_base={self.sdpg.sdpg_beta_base}) but the batch is missing "
+                f"{TEACHER_PROMPT_IDS_KEY!r} or {HINDSIGHT_GATE_KEY!r}. Ensure _build_training_tensors attaches "
+                f"them and batch buffering preserves them, or set gh_enabled=False / sdpg_beta_base=0."
+            )
+
+        loss_mask = effective_loss_mask(inputs).float()
+        real_row_mask = inputs.get(HINDSIGHT_REAL_ROW_KEY)
+        if real_row_mask is None:
+            real_row_mask = torch.ones(loss_mask.size(0), dtype=torch.bool, device=loss_mask.device)
+        else:
+            real_row_mask = real_row_mask.to(device=loss_mask.device, dtype=torch.bool)
+        real_row_col = real_row_mask.to(loss_mask.dtype).unsqueeze(1)
+        real_rows = int(real_row_mask.sum().item())
+
+        row_gate = inputs[HINDSIGHT_GATE_KEY].to(device=loss_mask.device, dtype=loss_mask.dtype)
+        if row_gate.dim() == 1:
+            row_gate = row_gate.unsqueeze(1)
+        gate = self._apply_zero_eligibility_masks(loss_mask * row_gate * real_row_col, inputs)
+
+        beta = self._opd_beta()
+        mode = "train" if model.training else "eval"
+        local_active = bool(beta > 0.0 and (gate > 0).any().item())
+        any_rank_active = beta > 0.0 and rank_consensus(local_active).any_ok
+        if not any_rank_active:
+            loss = super()._compute_loss(model, inputs)
+            self.store_batch_metrics(
+                {
+                    "hindsight/opd_loss": 0.0,
+                    "hindsight/opd_beta": beta,
+                    "hindsight/gated_token_frac": 0.0,
+                    "hindsight/eligible_tokens": 0.0,
+                },
+                mode,
+                real_rows,
+            )
+            return loss
+
+        prefix = (inputs[TEACHER_PROMPT_IDS_KEY], inputs[TEACHER_PROMPT_MASK_KEY])
+        completion = (inputs["completion_ids"], inputs["completion_mask"])
+        teacher_hidden = None
+        if self._use_chunked_grpo_logprobs:
+            unwrapped = self.accelerator.unwrap_model(model)
+            dense = rows_forward_densely(unwrapped, self._scoring_batch_size())
+            with self._safe_routing_replay_paused(), privileged_teacher_pass(model):
+                teacher_hidden = self._chunked_forward_redirection(
+                    model, unwrapped, self._teacher_hidden_states, unwrapped, *prefix, *completion, dense
+                )
+
+        term = CompletionTerm(gate, functools.partial(self._opd_scores, teacher_hidden))
+        with self._scoring_with_completion_term(term):
+            loss = super()._compute_loss(model, inputs)
+        opd_per_token = self._opd_token_divergence(model, prefix, completion, term)
+
+        # Re-apply zero-eligibility mask after super()._compute_loss so fused rounds' IS mask is also honored.
+        final_gate = self._apply_zero_eligibility_masks(gate, inputs)
+        opd, _weighted_sum, eligible_tokens = weighted_eligible_token_mean(opd_per_token, final_gate)
+
+        real_loss_mask = loss_mask * real_row_col
+        total_tokens = (real_loss_mask > 0).float().sum().clamp(min=1.0)
+        gated_token_frac = eligible_tokens / total_tokens
+
+        self.store_batch_metrics(
+            {
+                "hindsight/opd_loss": opd.detach(),
+                "hindsight/opd_beta": beta,
+                "hindsight/gated_token_frac": gated_token_frac.detach(),
+                "hindsight/eligible_tokens": eligible_tokens.detach(),
+            },
+            mode,
+            real_rows,
+        )
+        if model.training:
+            opd = opd / self.current_gradient_accumulation_steps
+        return loss + beta * opd
+
+    def _opd_token_divergence(self, model, prefix, completion, term: CompletionTerm) -> torch.Tensor:
+        """``[B, C]`` divergence of the student from the hindsight teacher."""
+        completion_ids = completion[0]
+        parts = term.per_token or term.logits
+        if sum(part.size(0) for part in parts) != completion_ids.size(0) or any(
+            part.size(1) != completion_ids.size(1) for part in parts
+        ):
+            raise RuntimeError(
+                f"GH-OPD reads the student's completion rows off the GRPO loss forward, which handed back "
+                f"{[tuple(part.shape[:2]) for part in parts]} for a {tuple(completion_ids.shape)} completion batch. "
+                f"Keep the loss forward on _get_per_token_logps_and_entropies, or disable GH-OPD."
+            )
+        if term.per_token:
+            return torch.cat(term.per_token)
+        with self._safe_routing_replay_paused(), privileged_teacher_pass(model):
+            teacher_logits = self._completion_logits(model, *prefix, *completion)
+        rows = [part.size(0) for part in term.logits]
+        return torch.cat(
+            [
+                token_divergence(self.sdpg_loss_fn, student, teacher, self.sdpg.sdpg_temperature)
+                for student, teacher in zip(term.logits, teacher_logits.split(rows), strict=True)
+            ]
+        )
+
+    def _opd_scores(
+        self,
+        teacher_hidden: torch.Tensor,
+        head: HeadProjector,
+        student: list[torch.Tensor],
+        positions: torch.Tensor,
+    ) -> torch.Tensor:
+        """Chunked-head divergence at ``positions`` of the ``[B, C]`` completion window."""
+        teacher = head.head_inputs(teacher_hidden.flatten(0, 1).index_select(0, positions), dropout=False)
+        return projected_divergence(
+            self.sdpg_loss_fn,
+            head.project,
+            student,
+            head.project,
+            teacher,
+            self.sdpg.sdpg_temperature,
+            vocab=head.width,
+        )
+
+    def _teacher_hidden_states(
+        self, unwrapped_model, prefix_ids, prefix_mask, completion_ids, completion_mask, dense: bool
+    ):
+        """``[B, C, H]`` hidden states chunked by ``_scoring_batch_size()`` to bound teacher peak memory."""
+        input_ids = torch.cat([prefix_ids, completion_ids], dim=1)
+        attention_mask = torch.cat([prefix_mask, completion_mask], dim=1)
+        completion_width = completion_ids.size(1)
+        chunk = max(1, int(self._scoring_batch_size()))
+        chunks = []
+        for start in range(0, input_ids.size(0), chunk):
+            end = start + chunk
+            ids_c = input_ids[start:end]
+            mask_c = attention_mask[start:end]
+            if not dense:
+                chunks.append(self._backbone_hidden_state(unwrapped_model, ids_c, mask_c, completion_width))
+            else:
+                chunks.append(self._dense_completion_hidden_state(unwrapped_model, ids_c, mask_c, completion_width))
+        return torch.cat(chunks, dim=0)
+
+    def _completion_logits(self, model, prefix_ids, prefix_mask, completion_ids, completion_mask):
+        """``[B, C, V]`` completion logits chunked by ``_scoring_batch_size()`` to bound teacher peak memory."""
+        keep = completion_ids.size(1) + 1
+        input_ids = torch.cat([prefix_ids, completion_ids], dim=1)
+        attention_mask = torch.cat([prefix_mask, completion_mask], dim=1)
+        trim = {"logits_to_keep": keep} if "logits_to_keep" in self.model_kwarg_keys else {}
+        chunk = max(1, int(self._scoring_batch_size()))
+        chunks = []
+        for start in range(0, input_ids.size(0), chunk):
+            end = start + chunk
+            logits = model(
+                input_ids=input_ids[start:end],
+                attention_mask=attention_mask[start:end],
+                use_cache=False,
+                **trim,
+            ).logits
+            chunks.append(logits[:, -keep:-1, :])
+        return torch.cat(chunks, dim=0)
