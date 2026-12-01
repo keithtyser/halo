@@ -23,7 +23,7 @@ lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v
 
 # --- Environment (environment reward only for keyless smoke test) ---
 environment_type: ml_scientist
-max_turns: 8
+max_turns: 10
 environment_kwargs:
   sandbox_backend: local_venv
   sandbox_python: /home/keith/venvs/ml_sandbox/bin/python
@@ -46,7 +46,7 @@ rollout_actor_budget: 4
 max_concurrent_rollouts: 4
 rollout_temperature: 1.0
 rollout_top_p: 0.95
-rollout_max_tokens: 1536
+rollout_max_tokens: 2560
 train_on_sampled_tokens: true
 enable_prefetch: false
 

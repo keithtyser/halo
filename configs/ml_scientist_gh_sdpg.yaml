@@ -56,7 +56,7 @@ rollout_actor_budget: 8
 max_concurrent_rollouts: 8
 rollout_temperature: 1.0
 rollout_top_p: 0.95
-rollout_max_tokens: 1536
+rollout_max_tokens: 2560
 train_on_sampled_tokens: true
 enable_prefetch: false
 

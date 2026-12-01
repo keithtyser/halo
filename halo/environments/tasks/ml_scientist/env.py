@@ -484,7 +484,7 @@ class BubblewrapMLSession(SandboxSession):
         script_host_path.write_text(code, encoding="utf-8")
         try:
             limits = Limits(
-                cpu_seconds=math.ceil(timeout + 2.0),
+                cpu_seconds=math.ceil(timeout * 4.0 + 10.0),
                 file_bytes=DEFAULT_ML_FSIZE_BYTES,
                 memory_bytes=self.memory_limit_mb * MIB if self.memory_limit_mb > 0 else None,
                 stack_bytes=None,
@@ -682,7 +682,7 @@ class LocalVenvMLSession(SandboxSession):
         script_path.write_text(code, encoding="utf-8")
         try:
             limits = Limits(
-                cpu_seconds=math.ceil(timeout + 2.0),
+                cpu_seconds=math.ceil(timeout * 4.0 + 10.0),
                 file_bytes=DEFAULT_ML_FSIZE_BYTES,
                 memory_bytes=self.memory_limit_mb * MIB if self.memory_limit_mb > 0 else None,
                 stack_bytes=None,
@@ -767,17 +767,27 @@ _ACTIVE_ML_STATE: ContextVar[_EpisodeState | None] = ContextVar("ml_scientist_ac
 
 ML_SCIENTIST_SYSTEM_PROMPT = """You are an elite competitive ML scientist solving a tabular machine learning competition.
 
-You have access to four tools in an isolated Python workspace with numpy, scipy, pandas, scikit-learn, lightgbm, xgboost, and catboost:
-- `run_python(code, timeout_s=25)`: run Python code in the persistent workspace (`data/train.csv`, `data/test_features.csv`, `data/sample_submission.csv`, optional `data/events.csv`, `problem.md`).
-- `write_script(path, content)`: write reusable Python modules or scripts inside the workspace.
+You have access to four tools in an isolated Linux workspace with Python 3 (`numpy`, `scipy`, `pandas`, `scikit-learn`, `lightgbm`, `xgboost`, `catboost`):
+- `run_python(code, timeout_s=25)`: execute **Python 3 code ONLY** (NEVER shell/bash commands like `ls` or `cat`) in a **fresh Python process each call**. Files on disk (`data/train.csv`, `data/test_features.csv`, `data/sample_submission.csv`, optional `data/events.csv`, `problem.md`, and any scripts/files you write) persist across calls, but in-memory Python variables do NOT — always import libraries and load files (or import modules saved via `write_script`).
+- `write_script(path, content)`: write reusable Python modules or pipeline scripts inside the workspace (note exact argument names: `path`, `content`).
 - `log_experiment(hypothesis, cv_strategy, cv_score, notes)`: record every disciplined validation iteration and its exact out-of-fold CV score.
-- `submit_final(submission_path="submission.csv", summary="")`: validate your final `submission.csv` and finish the episode.
+- `submit_final(submission_path="submission.csv", summary="")`: validate your final `submission.csv` and finish the competition episode.
 
-Best practices:
-1. Start with thorough EDA: inspect schemas, missingness patterns, train vs test distribution shifts, dates, entity IDs, outliers, target skew/imbalance, and secondary tables (`data/events.csv` if present).
-2. Design leak-free cross-validation matching the data structure (chronological split for temporal drift, GroupKFold for disjoint entities, StratifiedKFold for imbalanced classification, all preprocessing strictly inside folds).
-3. Build a clean baseline first, log its CV score, then iterate systematically: clean dirty formats, drop train-only leakage decoys, engineer domain ratios/aggregations/OOF encodings, transform heavy-tailed targets, optimize thresholds for macro_f1, and ensemble diverse model families (e.g. GBDTs + linear models).
-4. Always verify `submission.csv` (exact columns, shape, exact ID alignment, no NaNs/infs, valid target range/labels) before calling `submit_final`."""
+Execution & turn-budget discipline:
+1. **Batch EDA into 1–2 comprehensive Python scripts** (problem.md is already in your prompt): inspect shapes, dtypes, missingness patterns, target distribution/skew/imbalance, dates/entity IDs, train-vs-test shifts, constant/leakage-suspect columns, and `data/events.csv` (if present) in ONE script rather than wasting turns on tiny prints.
+2. **Establish a leak-free CV baseline early (by Turn 2–3)**: match the split structure (chronological split for temporal drift, GroupKFold for disjoint entities, StratifiedKFold for imbalanced classification; fit all preprocessing strictly inside folds), log its CV score with `log_experiment`, and write an initial verified `submission.csv` early as a safety net.
+3. **Iterate systematically to beat the baseline**: clean dirty string/unit formats, drop train-only leakage decoys, engineer domain ratios/group/temporal aggregations/OOF encodings, transform heavy-tailed targets, optimize thresholds for `macro_f1`, tune and ensemble diverse model families (LightGBM, XGBoost, CatBoost, regularized linear/MLP), updating `submission.csv` whenever leak-free CV improves.
+4. **Finish cleanly inside your turn budget**: verify `submission.csv` (exact columns, row count, ID alignment, no NaNs/infs, valid target range/labels) and call `submit_final` before your final turn."""
+
+
+def build_ml_scientist_system_prompt(max_turns: int) -> str:
+    """Build the default ML Scientist system prompt with explicit turn-budget guidance."""
+    return (
+        f"{ML_SCIENTIST_SYSTEM_PROMPT}\n\n"
+        f"Turn budget: You have at most **{max_turns} turns** total. "
+        f"Plan your workflow so you complete EDA in 1–2 turns, train and iterate on CV in the middle turns, "
+        f"and call `submit_final` on or before Turn {max_turns}."
+    )
 
 
 def _validate_submission_csv(
@@ -975,9 +985,17 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
         self._episode_id_to_key: dict[int, str] = {}
 
         registry = self._build_tools_registry()
+        effective_max_turns = kwargs.get("max_turns")
+        if effective_max_turns is None:
+            effective_max_turns = self.DEFAULT_MAX_TURNS
+        default_prompt = (
+            build_ml_scientist_system_prompt(effective_max_turns)
+            if isinstance(effective_max_turns, int) and effective_max_turns >= 1
+            else ML_SCIENTIST_SYSTEM_PROMPT
+        )
         super().__init__(
             tool_registry=registry,
-            system_prompt=system_prompt or ML_SCIENTIST_SYSTEM_PROMPT,
+            system_prompt=system_prompt or default_prompt,
             **kwargs,
         )
 
@@ -1075,8 +1093,9 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
             NativeTool(
                 name="run_python",
                 description=(
-                    "Execute Python code inside the isolated session workspace (with numpy, scipy, pandas, "
-                    "scikit-learn, lightgbm, xgboost, catboost). Files written to disk persist across calls."
+                    "Execute pure Python 3 code (NOT bash/shell commands) in a fresh Python process inside the "
+                    "isolated workspace (numpy, scipy, pandas, scikit-learn, lightgbm, xgboost, catboost). "
+                    "Files written to disk persist across calls; in-memory variables do NOT persist."
                 ),
                 parameters=[
                     ToolParameter(name="code", type="string", description="Python source code to execute."),
@@ -1425,6 +1444,43 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
             finally:
                 _ACTIVE_ML_STATE.reset(token)
 
+    def _append_turn_budget_footer(
+        self,
+        results: list[NativeToolResult],
+        trajectory: Trajectory,
+        state: _EpisodeState,
+    ) -> list[NativeToolResult]:
+        """Append a concise turn-budget reminder to the last tool result of an active turn."""
+        if state.submitted or not results:
+            return results
+        used = max(1, int(trajectory.num_turns))
+        remaining = max(0, int(self.max_turns) - used)
+        if remaining == 0:
+            return results
+        if remaining == 1:
+            footer = (
+                f"\n[Budget: Turn {used}/{self.max_turns} complete — FINAL TURN NEXT. "
+                "Call ONLY `submit_final` on your next turn (do NOT call `run_python` or `log_experiment`, "
+                "or your episode will end without submitting)!]"
+            )
+        elif remaining == 2:
+            footer = (
+                f"\n[Budget: Turn {used}/{self.max_turns} complete — 2 turns left. "
+                "Write and verify your final `submission.csv` on your NEXT turn so your final turn is free to call `submit_final`.]"
+            )
+        else:
+            footer = f"\n[Budget: Turn {used}/{self.max_turns} complete — {remaining} turns remaining.]"
+        last = results[-1]
+        updated = list(results)
+        updated[-1] = NativeToolResult(
+            tool_call_id=last.tool_call_id,
+            name=last.name,
+            content=f"{last.content}{footer}",
+            success=last.success,
+            refused=last.refused,
+        )
+        return updated
+
     def _execute_tool_calls(
         self,
         tool_calls: list[NativeToolCall],
@@ -1459,6 +1515,7 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
                     result = self._result_from_call(tc, outcome)
                 reward += self._account_tool_result(result, trajectory)
                 results.append(result)
+        results = self._append_turn_budget_footer(results, trajectory, state)
         return results, reward
 
     def _step_single(self, trajectory: Trajectory, action: str, context: dict[str, Any] | None = None) -> StepOutcome:
@@ -1508,6 +1565,7 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
                     result = self._result_from_call(tc, outcome)
                 reward += self._account_tool_result(result, trajectory)
                 results.append(result)
+        results = self._append_turn_budget_footer(results, trajectory, state)
         return results, reward
 
     async def _step_single_async(
