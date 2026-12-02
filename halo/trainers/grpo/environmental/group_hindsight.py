@@ -858,6 +858,17 @@ class GroupHindsightEnvironmentalGRPOTrainer(
         for start in range(0, num_episodes, num_generations):
             end = min(start + num_generations, num_episodes)
             group = rollout_results[start:end]
+            group_task_ids = {
+                str(r.trajectory.info["ml_task_id"])
+                for r in group
+                if r.trajectory is not None and r.trajectory.info.get("ml_task_id") is not None
+            }
+            if len(group_task_ids) > 1:
+                raise RuntimeError(
+                    f"GroupHindsightEnvironmentalGRPOTrainer: rollouts in group [{start}:{end}] resolved to "
+                    f"different ml_task_ids ({sorted(group_task_ids)}). All rollouts in a group must share the same "
+                    "task instance (set a shared environment_kwargs['grader_salt'] across rollout actors)."
+                )
             group_rewards = traj_rewards[start:end]
             if not group:
                 continue

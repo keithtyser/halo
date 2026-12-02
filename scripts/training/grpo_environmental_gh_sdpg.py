@@ -12,8 +12,10 @@ Usage:
 
 import asyncio
 import logging
+import secrets
 from collections.abc import Sequence
 
+import torch
 from trl import GRPOConfig
 
 from halo.config_validation import reject_unsupported_args
@@ -395,6 +397,19 @@ def main():
     )
     parallelism_config = context.parallelism_config
 
+    if env_config.environment_type == "ml_scientist":
+        kwargs_dict = dict(env_config.environment_kwargs or {})
+        if not kwargs_dict.get("grader_salt"):
+            shared_salt = secrets.token_hex(16)
+            if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
+                payload = [shared_salt if torch.distributed.get_rank() == 0 else None]
+                torch.distributed.broadcast_object_list(payload, src=0)
+                shared_salt = str(payload[0])
+            kwargs_dict["grader_salt"] = shared_salt
+            env_config.environment_kwargs = kwargs_dict
+            env_settings = env_config.to_env_config()
+            logger.info("Assigned shared per-run ml_scientist grader_salt across all rollout actors.")
+
     checkpoint_config, _ = probe_checkpoint(
         model_config.model_name_or_path,
         revision=model_config.model_revision,
@@ -541,6 +556,10 @@ def main():
         method_name=f"Environmental GRPO + GH-OPD ({env_config.environment_type})",
         extra_start_log=rollout_start_log(env_settings, async_config, sdpg_config, gh_config),
     )
+    if torch.cuda.is_available():
+        alloc_gib = torch.cuda.max_memory_allocated() / (1024**3)
+        res_gib = torch.cuda.max_memory_reserved() / (1024**3)
+        logger.info("Peak GPU memory: allocated=%.2f GiB, reserved=%.2f GiB", alloc_gib, res_gib)
 
 
 if __name__ == "__main__":

@@ -752,5 +752,28 @@ def test_end_to_end_dummy_model_forward_and_backward_grpo_plus_gh_opd(chunked, b
     assert max_diff > 1e-6, "GH-OPD reverse-KL must contribute non-zero gradients beyond GRPO"
 
 
+
+
+def test_attach_group_hindsight_rejects_mixed_ml_task_ids():
+    """All rollouts in a group must solve the exact same competition task instance."""
+    trainer, _ = _bare_gh_trainer(
+        gh_config=GroupHindsightConfig(gh_mode="dual", gh_require_whitecircle_clean=False),
+        num_generations=2,
+    )
+    r0 = _make_result(0.9, info={"ml_task_id": "mltask_aaa"}, metrics={"outcome/valid_submission": 1.0})
+    r1 = _make_result(0.1, info={"ml_task_id": "mltask_bbb"}, metrics={"outcome/valid_submission": 1.0})
+    batch = {
+        "prompt_ids": torch.tensor([[1, 2], [1, 2]], dtype=torch.long),
+        "prompt_mask": torch.ones((2, 2), dtype=torch.long),
+        "completion_ids": torch.tensor([[3, 4], [5, 6]], dtype=torch.long),
+        "completion_mask": torch.ones((2, 2), dtype=torch.long),
+        "advantages": torch.tensor([1.0, -1.0], dtype=torch.float32),
+    }
+    trainer._last_turns_per_traj = [1, 1]
+    trainer._last_rollout_rewards = torch.tensor([0.9, 0.1], dtype=torch.float32)
+    with pytest.raises(RuntimeError, match="different ml_task_ids"):
+        trainer._attach_group_hindsight(batch, [r0, r1], mode="train", device=torch.device("cpu"))
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

@@ -11,7 +11,8 @@
 # --- Model ---
 model_name_or_path: /home/keith/halo-scratch/models/Inkling-2-Mini
 pad_token: "<|endoftext|>"
-frozen_quantized_experts: true
+frozen_quantized_experts: false
+bf16: true
 moe_balancing: none
 
 # --- LoRA (attention-only r=16, alpha=32 on text tower) ---
@@ -23,13 +24,14 @@ lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v
 
 # --- Environment (environment reward only for keyless smoke test) ---
 environment_type: ml_scientist
-max_turns: 10
+max_turns: 12
 environment_kwargs:
   sandbox_backend: local_venv
   sandbox_python: /home/keith/venvs/ml_sandbox/bin/python
   default_python_timeout_s: 25
   max_python_timeout_s: 90
   inject_problem_in_prompt: true
+  max_observation_chars: 4096
 
 rewards:
   - source: environment
@@ -44,11 +46,11 @@ rollout_connection_timeout: 600.0
 request_timeout: 300.0
 rollout_actor_budget: 4
 max_concurrent_rollouts: 4
-rollout_temperature: 1.0
+rollout_temperature: 0.85
 rollout_top_p: 0.95
 rollout_max_tokens: 2560
 train_on_sampled_tokens: true
-enable_prefetch: false
+enable_prefetch: true
 
 # --- Dataset ---
 dataset: /home/keith/halo-scratch/data/ml_train_prompts.jsonl
@@ -87,8 +89,8 @@ per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 4
 use_chunked_grpo_logprobs: true
-max_train_row_tokens: 6144
-max_steps: 5
+max_train_row_tokens: 10240
+max_steps: 3
 learning_rate: 2.0e-05
 lr_scheduler_type: constant
 warmup_steps: 0

@@ -964,7 +964,7 @@ def generate_competition(
     baseline_python: str = DEFAULT_BASELINE_PYTHON,
 ) -> CompetitionSpec:
     """Deterministically generate a realistic tabular ML competition using a grader-keyed RNG and opaque task ID."""
-    salt = grader_salt if grader_salt is not None else _PROCESS_GRADER_SALT
+    salt = grader_salt if grader_salt is not None else (os.environ.get("HALO_ML_GRADER_SALT") or _PROCESS_GRADER_SALT)
     meta_rng = _derive_keyed_rng(salt, "meta", int(seed), int(tier))
     feature_rng = _derive_keyed_rng(salt, "features", int(seed), int(tier))
     outcome_rng = _derive_keyed_rng(salt, "outcome", int(seed), int(tier))
