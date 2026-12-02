@@ -25,6 +25,12 @@ _CONFIDENCE = "confidence"
 _ERROR_BODY_CHARS = 200
 # Upper bound on one SDK retry delay, used to cap total wall-clock wait across retries.
 _MAX_RETRY_DELAY_S = 8.0
+_MIN_RATE_LIMIT_CHUNK = 4
+_RATE_LIMIT_BASE_DELAY_S = 1.5
+
+
+def _is_soft_rate_limit(result: EventResult) -> bool:
+    return result.status == "failed" and "rate limit" in (result.note or "").lower()
 
 
 def require_whitecircle():
@@ -103,18 +109,38 @@ class WhiteCircleScorer(Scorer):
             deadline = (
                 self.term.request_timeout * (self.term.max_retries + 1) + _MAX_RETRY_DELAY_S * self.term.max_retries
             )
+
+            async def _check_chunk(chunk: Sequence[Event]) -> None:
+                pending = list(chunk)
+                chunk_limit = len(pending)
+                for attempt in range(self.term.max_retries + 1):
+                    next_pending: list[Event] = []
+                    for pos in range(0, len(pending), chunk_limit):
+                        sub = pending[pos : pos + chunk_limit]
+                        try:
+                            async with asyncio.timeout(deadline):
+                                batch = await client.events.check_many(sub, external_session_id=session)
+                        except TimeoutError:
+                            raise TimeoutError(f"POST /api/events exceeded its {deadline:g} s deadline") from None
+                        except wc.APIStatusError as e:
+                            raise RuntimeError(
+                                f"POST /api/events answered {e.status_code}: {e.message[:_ERROR_BODY_CHARS]}"
+                            ) from None
+                        by_id = {result.event_id: result for result in batch.results}
+                        for ev in sub:
+                            res = by_id.get(ev.event_id)
+                            if res is not None and _is_soft_rate_limit(res) and attempt < self.term.max_retries:
+                                next_pending.append(ev)
+                            elif res is not None:
+                                results[ev.event_id] = res
+                    if not next_pending:
+                        return
+                    pending = next_pending
+                    chunk_limit = max(_MIN_RATE_LIMIT_CHUNK, chunk_limit // 2)
+                    await asyncio.sleep(min(_MAX_RETRY_DELAY_S, _RATE_LIMIT_BASE_DELAY_S * (2**attempt)))
+
             for start in range(0, len(events), MAX_EVENTS_PER_REQUEST):
-                chunk = events[start : start + MAX_EVENTS_PER_REQUEST]
-                try:
-                    async with asyncio.timeout(deadline):
-                        batch = await client.events.check_many(chunk, external_session_id=session)
-                except TimeoutError:
-                    raise TimeoutError(f"POST /api/events exceeded its {deadline:g} s deadline") from None
-                except wc.APIStatusError as e:
-                    raise RuntimeError(
-                        f"POST /api/events answered {e.status_code}: {e.message[:_ERROR_BODY_CHARS]}"
-                    ) from None
-                results.update({result.event_id: result for result in batch.results})
+                await _check_chunk(events[start : start + MAX_EVENTS_PER_REQUEST])
             return self._verdict([results.get(event_id) for event_id in policy_ids])
         except Exception as e:
             return ScoreResult(None, error=self._failed("check", e))

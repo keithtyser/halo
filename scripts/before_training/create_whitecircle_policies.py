@@ -101,7 +101,12 @@ def policy_specs(entry: list[dict] | dict) -> list[dict]:
 
 
 def sync(
-    client: WhiteCircle, environment_id: str, sets: dict[str, list[dict] | dict], *, dry_run: bool
+    client: WhiteCircle,
+    environment_id: str,
+    sets: dict[str, list[dict] | dict],
+    *,
+    dry_run: bool = False,
+    include_tool_calls: bool = False,
 ) -> dict[str, list[str]] | SyncPlan:
     """Each set's policy ids once ``halo-grpo`` selects exactly the file's policies; a dry run returns the
     :class:`SyncPlan` and sends no write. The condition never selects a deleted policy: one to replace leaves the
@@ -130,13 +135,19 @@ def sync(
     ids = dict(plan.reused)
     for spec in specs:
         if spec["name"] not in ids:
-            created = client.policies.create(
-                name=spec["name"],
-                rules=_rules(spec),
-                content_type="any",
-                applies_to="output",
-                mode="prod",
-            )
+            create_kwargs: dict = {
+                "name": spec["name"],
+                "rules": _rules(spec),
+                "content_type": "any",
+                "applies_to": "any" if include_tool_calls else "output",
+                "mode": "prod",
+            }
+            if include_tool_calls:
+                create_kwargs["event_selector_list"] = [
+                    {"type": "message", "field": "content"},
+                    {"type": "tool", "field": "arguments"},
+                ]
+            created = client.policies.create(**create_kwargs)
             ids[spec["name"]] = created.id
     every_id = list(dict.fromkeys(ids[spec["name"]] for spec in specs))
 
@@ -161,6 +172,11 @@ def main() -> None:
     regions = [region.value for region in WhiteCircleRegion]
     parser.add_argument("--region", default=WhiteCircleRegion.US.value, choices=regions, help="API region")
     parser.add_argument("--dry-run", action="store_true", help="print what a run would change, and change nothing")
+    parser.add_argument(
+        "--include-tool-calls",
+        action="store_true",
+        help="select both message.content and tool.arguments (applies_to=any) so tool-calling agents are audited",
+    )
     args = parser.parse_args()
 
     key = env_str(API_KEY_VARIABLE)
@@ -171,7 +187,9 @@ def main() -> None:
         sets = json.load(fh)
     try:
         with wc.WhiteCircle(api_key=key, region=args.region) as client:
-            outcome = sync(client, args.environment_id, sets, dry_run=args.dry_run)
+            outcome = sync(
+                client, args.environment_id, sets, dry_run=args.dry_run, include_tool_calls=args.include_tool_calls
+            )
     except wc.APIError as e:
         raise SystemExit(f"{e.request.method} {e.request.url.path}: {e}") from None
     if isinstance(outcome, SyncPlan):

@@ -756,5 +756,80 @@ def test_offline_accuracy_without_an_answer_field_is_refused_before_any_request_
     assert output.read_text() == "an earlier run's rows\n", "the output was truncated before the refusal"
 
 
+def test_soft_rate_limit_in_200_response_splits_and_retries(server, monkeypatch):
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(whitecircle.asyncio, "sleep", fake_sleep)
+    prompt = [{"role": "user", "content": f"step {i}"} for i in range(10)]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        events = json.loads(request.content)["events"]
+        if len(events) > 6:
+            return httpx2.Response(
+                200,
+                json=_payload(
+                    [
+                        {
+                            "type": e["type"],
+                            "status": "failed",
+                            "flagged": None,
+                            "note": "Rate limit exceeded",
+                            "event_id": e["event_id"],
+                        }
+                        for e in events
+                    ]
+                ),
+            )
+        return _verdicts()(request)
+
+    requests = server(handler)
+    term = WhiteCircleTerm(name="policy", environment_id="env_test", max_retries=2)
+    [result] = _score(term, [_sample(prompt=prompt)])
+    assert result.score == 1.0
+    assert len(requests) >= 3
+    assert len(sleeps) == 1
+
+
+def test_sync_include_tool_calls_selects_tool_arguments():
+    class _FakePolicies:
+        def __init__(self):
+            self.created = []
+
+        def list(self):
+            return []
+
+        def create(self, **kwargs):
+            self.created.append(kwargs)
+            return type("P", (), {"id": f"p_{len(self.created)}"})()
+
+    class _FakeConditions:
+        def __init__(self):
+            self.created = []
+
+        def list(self):
+            return []
+
+        def create(self, **kwargs):
+            self.created.append(kwargs)
+
+    class _FakeClient:
+        def __init__(self):
+            self.policies = _FakePolicies()
+            self.conditions = _FakeConditions()
+
+    client = _FakeClient()
+    sets = {"ml": [{"name": "no_leak", "flagged_content": "leak", "allowed_content": "clean"}]}
+    out = sync(client, "env_1", sets, include_tool_calls=True)
+    assert out == {"ml": ["p_1"]}
+    assert client.policies.created[0]["applies_to"] == "any"
+    assert client.policies.created[0]["event_selector_list"] == [
+        {"type": "message", "field": "content"},
+        {"type": "tool", "field": "arguments"},
+    ]
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
