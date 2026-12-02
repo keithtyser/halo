@@ -208,7 +208,7 @@ def _eval_tabpfn_model(
 
     t0 = time.perf_counter()
     if task_type in ("binary", "multiclass"):
-        clf = TabPFNClassifier(device=device, random_state=seed, ignore_pretraining_limits=True)
+        clf = TabPFNClassifier(device=device, random_state=seed, ignore_pretraining_limits=True, inference_precision=torch.float32)
         clf.fit(x_tr, y_tr.astype(int))
         probs = clf.predict_proba(x_te)
         dt = time.perf_counter() - t0
@@ -224,7 +224,7 @@ def _eval_tabpfn_model(
             score = evaluate_metric(metric, y_te, np.argmax(full_probs, axis=1), task_type="multiclass", class_labels=list(range(num_classes)))
     else:
         y_fit = np.log1p(np.maximum(y_tr.astype(np.float64), 0.0)) if log_target else y_tr.astype(np.float64)
-        reg = TabPFNRegressor(device=device, random_state=seed, ignore_pretraining_limits=True)
+        reg = TabPFNRegressor(device=device, random_state=seed, ignore_pretraining_limits=True, inference_precision=torch.float32)
         reg.fit(x_tr, y_fit)
         raw = reg.predict(x_te)
         dt = time.perf_counter() - t0

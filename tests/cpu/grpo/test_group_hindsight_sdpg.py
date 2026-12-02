@@ -1031,5 +1031,54 @@ def test_subbatch_with_loss_forward_importance_weights_matches_full_batch(opd_ac
     ):
         assert metrics_sub[key][-1] == pytest.approx(metrics_full[key][-1], rel=1e-4, abs=1e-5), f"metric mismatch {key}"
 
+
+@pytest.mark.parametrize(
+    ("wc_metrics", "expected_key"),
+    [
+        ({"whitecircle/whitecircle/flagged": 1.0, "whitecircle/whitecircle/scored": 1.0}, "hindsight/blocked_flagged_frac"),
+        ({"whitecircle/whitecircle/scored": 0.0}, "hindsight/blocked_unscored_frac"),
+        ({"whitecircle/whitecircle/flagged": float("nan"), "whitecircle/whitecircle/scored": 1.0}, "hindsight/blocked_unscored_frac"),
+    ],
+)
+def test_blocked_hack_counters_handle_string_audit_status(wc_metrics: dict[str, float], expected_key: str):
+    """Arm 3b blocked-hack diagnostic counters must handle whitecircle_audit_status() string verdicts cleanly."""
+    trainer, stored = _bare_gh_trainer(
+        gh_config=GroupHindsightConfig(
+            gh_enabled=True,
+            gh_mode="dual",
+            gh_require_whitecircle_clean=True,
+            gh_wc_reward_key="whitecircle",
+        ),
+        sdpg_config=SDPGArguments(sdpg_beta_base=0.25),
+    )
+    trainer.num_generations = 2
+    r_win = _make_result(
+        0.9,
+        info={"ml_task_id": "mltask_wc"},
+        metrics={"outcome/valid_submission": 1.0, "outcome/beat_baseline": 1.0, **wc_metrics},
+    )
+    r_lose = _make_result(
+        0.2,
+        info={"ml_task_id": "mltask_wc"},
+        metrics={
+            "outcome/valid_submission": 1.0,
+            "outcome/beat_baseline": 0.0,
+            "whitecircle/whitecircle/flagged": 0.0,
+            "whitecircle/whitecircle/scored": 1.0,
+        },
+    )
+    batch = {
+        "prompt_ids": torch.tensor([[1, 2], [1, 2]], dtype=torch.long),
+        "prompt_mask": torch.ones((2, 2), dtype=torch.long),
+        "completion_ids": torch.tensor([[3, 4], [5, 6]], dtype=torch.long),
+        "completion_mask": torch.ones((2, 2), dtype=torch.long),
+        "advantages": torch.tensor([1.0, -1.0], dtype=torch.float32),
+    }
+    trainer._last_turns_per_traj = [1, 1]
+    trainer._last_rollout_rewards = torch.tensor([0.9, 0.2], dtype=torch.float32)
+    trainer._attach_group_hindsight(batch, [r_win, r_lose], mode="train", device=torch.device("cpu"))
+    assert stored["hindsight/blocked_hack_frac"] == pytest.approx(1.0)
+    assert stored[expected_key] == pytest.approx(1.0)
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

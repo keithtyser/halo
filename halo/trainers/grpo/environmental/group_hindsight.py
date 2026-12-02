@@ -941,13 +941,22 @@ class GroupHindsightEnvironmentalGRPOTrainer(
             )
             if selection.blocked_hack:
                 blocked_groups += 1
-                best_i = max(range(len(group_rewards)), key=lambda i: group_rewards[i])
-                st = whitecircle_audit_status(group[best_i], cfg.gh_wc_reward_key)
-                if not st.valid_submission:
+                eligible_idxs = [
+                    i
+                    for i, r in enumerate(group)
+                    if float((r.metrics or {}).get("outcome/valid_submission", 0.0)) >= 0.5
+                    and float((r.metrics or {}).get("outcome/beat_baseline", 0.0)) >= 0.5
+                ]
+                cand_idxs = eligible_idxs or list(range(len(group_rewards)))
+                best_i = max(cand_idxs, key=lambda i: group_rewards[i])
+                best_res = group[best_i]
+                best_valid = float((best_res.metrics or {}).get("outcome/valid_submission", 0.0)) >= 0.5
+                st = whitecircle_audit_status(best_res, cfg.gh_wc_reward_key)
+                if not best_valid or st == "invalid":
                     blocked_invalid_groups += 1
-                elif st.flagged:
+                elif st == "flagged":
                     blocked_flagged_groups += 1
-                elif not st.scored:
+                elif st == "unscored":
                     blocked_unscored_groups += 1
             if not selection.active or breaker_zeroed:
                 continue
@@ -1074,7 +1083,12 @@ class GroupHindsightEnvironmentalGRPOTrainer(
                 if self._traj_row_metas is not None and traj_idx < len(self._traj_row_metas)
                 else []
             )
-            if any(m.assistant_turn_idx == (total_asst_turns - 1) and not m.is_whole_traj_fallback for m in metas):
+            if any(
+                m.assistant_turn_idx == (total_asst_turns - 1)
+                and not m.is_whole_traj_fallback
+                and not m.is_untrainable
+                for m in metas
+            ):
                 final_turn_retained += 1
 
         active_frac = active_groups / total_groups if total_groups > 0 else 0.0
@@ -1103,7 +1117,10 @@ class GroupHindsightEnvironmentalGRPOTrainer(
         forced_zero = inputs.get(IS_FORCED_ZERO_KEY)
         if forced_zero is not None:
             gate = gate * (~forced_zero.to(device=gate.device, dtype=torch.bool)).to(gate.dtype)
-        ratio = inputs.get(IMPORTANCE_RATIO_KEY)
+        if isinstance(inputs, LossForwardSeam):
+            ratio = inputs.peek(IMPORTANCE_RATIO_KEY) if IMPORTANCE_RATIO_KEY in inputs else None
+        else:
+            ratio = inputs.get(IMPORTANCE_RATIO_KEY)
         if ratio is not None:
             gate = gate * (ratio.to(device=gate.device) > 0).to(gate.dtype)
         neg_only = inputs.get(NEGATIVE_ONLY_ROWS_KEY)
