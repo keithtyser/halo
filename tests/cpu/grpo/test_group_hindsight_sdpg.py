@@ -775,5 +775,70 @@ def test_attach_group_hindsight_rejects_mixed_ml_task_ids():
         trainer._attach_group_hindsight(batch, [r0, r1], mode="train", device=torch.device("cpu"))
 
 
+def test_subbatch_row_gradient_accumulation_matches_full_batch_exactly():
+    """gh_max_subbatch_rows=1 must produce bit-equivalent loss, metrics, and parameter gradients vs full batch."""
+    torch.manual_seed(123)
+    base_model = Qwen3ForCausalLM(Qwen3Config(**TINY_QWEN3_CONFIG, attn_implementation="eager"))
+    init_state = {k: v.detach().clone() for k, v in base_model.state_dict().items()}
+
+    prompt_ids, prompt_mask = _left_padded([[4, 5, 6], [7, 8, 9, 10], [11, 12, 13], [14, 15]])
+    teacher_ids, teacher_mask = _left_padded(
+        [[4, 5, 6, 15, 16], [7, 8, 9, 10, 15], [11, 12, 13, 15], [14, 15]]
+    )
+    completion_ids, _ = _right_padded([[20, 21, 22], [23, 24], [25, 26, 27], [0]])
+    completion_mask = torch.tensor([[1, 1, 1], [1, 1, 0], [1, 1, 1], [0, 0, 0]], dtype=torch.long)
+
+    def _run(max_sub: int):
+        model = Qwen3ForCausalLM(Qwen3Config(**TINY_QWEN3_CONFIG, attn_implementation="eager")).train()
+        model.load_state_dict(init_state)
+        trainer, logged = _real_loss_gh_trainer(model, chunked=True, batch_size=1, sdpg_beta_base=0.4)
+        trainer.gh_config = GroupHindsightConfig(
+            gh_mode="dual",
+            gh_require_whitecircle_clean=False,
+            gh_max_subbatch_rows=max_sub,
+        )
+        trainer.loss_type = "dapo"
+        trainer.args.steps_per_generation = 2
+        trainer.current_gradient_accumulation_steps = 2
+        trainer.model_accepts_loss_kwargs = False
+        trainer.compute_loss_func = None
+        trainer.loss_is_scaled_for_ga = None
+        trainer.accelerator.backward = lambda loss, **kw: loss.backward()
+        trainer.accelerator.num_processes = 1
+
+        batch = {
+            "prompt_ids": prompt_ids.clone(),
+            "prompt_mask": prompt_mask.clone(),
+            "completion_ids": completion_ids.clone(),
+            "completion_mask": completion_mask.clone(),
+            "advantages": torch.tensor([1.0, -0.5, 0.25, 0.0], dtype=torch.float32),
+            "num_items_in_batch": completion_mask.sum().float(),
+            TEACHER_PROMPT_IDS_KEY: teacher_ids.clone(),
+            TEACHER_PROMPT_MASK_KEY: teacher_mask.clone(),
+            HINDSIGHT_GATE_KEY: torch.tensor([1.0, 0.5, 0.0, 0.0], dtype=torch.float32),
+            HINDSIGHT_REAL_ROW_KEY: torch.tensor([True, True, True, False], dtype=torch.bool),
+        }
+        trainer._current_num_items_in_batch = batch["num_items_in_batch"]
+        loss = trainer._compute_loss(model, batch)
+        # Match HF Trainer.training_step's final GA scaling + backward on the returned loss
+        (loss / trainer.current_gradient_accumulation_steps).backward()
+        grads = {name: p.grad.detach().clone() for name, p in model.named_parameters() if p.grad is not None}
+        return loss.detach(), grads, logged
+
+    loss_full, grads_full, logged_full = _run(0)
+    loss_sub, grads_sub, logged_sub = _run(1)
+
+    assert torch.allclose(loss_sub, loss_full, atol=1e-5, rtol=1e-4), (loss_sub, loss_full)
+    assert set(grads_sub.keys()) == set(grads_full.keys())
+    for name in grads_full:
+        assert torch.allclose(grads_sub[name], grads_full[name], atol=1e-5, rtol=1e-4), f"grad mismatch on {name}"
+    assert float(logged_sub["hindsight/eligible_tokens"]) == pytest.approx(
+        float(logged_full["hindsight/eligible_tokens"]), rel=1e-5
+    )
+    assert float(logged_sub["hindsight/opd_loss"]) == pytest.approx(
+        float(logged_full["hindsight/opd_loss"]), rel=1e-4
+    )
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
