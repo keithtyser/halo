@@ -784,21 +784,24 @@ class GroupHindsightEnvironmentalGRPOTrainer(
             obs_msgs = self._rollout_env.observation_view(traj.messages[: meta.msg_idx])
             template_kwargs = self._template_kwargs(traj)
             candidate_brief = brief_text
-            for _ in range(2):
-                teacher_msgs = _inject_hindsight_system_message(obs_msgs, candidate_brief)
-                try:
-                    rendered = self._render_messages_to_ids(teacher_msgs, True, template_kwargs)
-                except Exception as exc:
-                    logger.warning("GH-OPD teacher template render failed; deactivating OPD for row: %s", exc)
-                    return None
-                added = len(rendered) - len(real_prompt)
-                if added <= max_brief_tokens:
-                    return rendered
-                # Proportionally shorten brief text once to fit inside gh_max_brief_tokens cleanly.
-                ratio = max(0.2, (max_brief_tokens - 8) / max(added, 1))
-                new_chars = max(64, int(len(candidate_brief) * ratio))
-                candidate_brief = _compact_text(candidate_brief, new_chars)
-            return None
+            # Enforce token cap directly on the brief text (and verify vs un-injected template render, not vLLM ids).
+            brief_ids = tok.encode(candidate_brief, add_special_tokens=False)
+            max_body = max(16, max_brief_tokens - 16)
+            if len(brief_ids) > max_body:
+                decode_fn = getattr(tok, "decode", None)
+                if callable(decode_fn):
+                    candidate_brief = str(decode_fn(brief_ids[:max_body], skip_special_tokens=True)).strip()
+                else:
+                    ratio = max_body / max(len(brief_ids), 1)
+                    candidate_brief = _compact_text(candidate_brief, max(64, int(len(candidate_brief) * ratio)))
+            if not candidate_brief:
+                return None
+            teacher_msgs = _inject_hindsight_system_message(obs_msgs, candidate_brief)
+            try:
+                return self._render_messages_to_ids(teacher_msgs, True, template_kwargs)
+            except Exception as exc:
+                logger.warning("GH-OPD teacher template render failed; deactivating OPD for row: %s", exc)
+                return None
 
         if has_template:
             return None
