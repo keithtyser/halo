@@ -562,6 +562,7 @@ class GroupHindsightEnvironmentalGRPOTrainer(
         self._last_rollout_rewards: torch.Tensor | None = None
         self._traj_row_metas: list[list[TurnRowMeta]] | None = None
         self._current_num_items_in_batch: torch.Tensor | int | None = None
+        super().__init__(*args, **kwargs)
         if self.gh_config.gh_max_subbatch_rows > 0:
             if self.loss_type not in ("dapo", "cispo", "vespo"):
                 raise ValueError(
@@ -572,7 +573,6 @@ class GroupHindsightEnvironmentalGRPOTrainer(
                 raise ValueError(
                     "gh_max_subbatch_rows > 0 cannot combine with loss_forward_importance_weights=true."
                 )
-        super().__init__(*args, **kwargs)
 
         if self._opd_active and self.gh_config.gh_require_whitecircle_clean:
             validate_whitecircle_teacher_gate(self._rollout_env, self.gh_config.gh_wc_reward_key)
