@@ -1,3 +1,5 @@
+import types
+
 """CPU tests for MLScientistEnvironment, synthetic/manifest competition generator, metrics, and White Circle policies."""
 
 import ast
@@ -5,6 +7,7 @@ import io
 import json
 import math
 import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,25 +24,30 @@ from halo.environments.episodes.episode_keys import (
     SANDBOX_FAULT_INFRA,
     SANDBOX_FAULT_KEY,
 )
+from halo.environments.episodes.messages import Message, Trajectory
 from halo.environments.registry import build_environment, get_registered_environments
 from halo.environments.sandbox.base import SandboxExecutor, SandboxSession
 from halo.environments.sandbox.results import SandboxResult
-from halo.environments.tasks.ml_scientist import (
-    ALL_CHALLENGES,
+from halo.environments.tasks.ml_scientist.env import (
     DEFAULT_ML_SANDBOX_PYTHON,
-    HARD_STRUCTURAL_CHALLENGES,
-    HIGHER_IS_BETTER,
     ML_SANDBOX_PACKAGES,
     BubblewrapMLSandbox,
     MLScientistEnvironment,
-    beat_baseline,
     build_ml_modal_image,
-    clear_baseline_cache,
-    compute_skill_reward,
-    generate_competition,
     is_bwrap_available,
+)
+from halo.environments.tasks.ml_scientist.generator import (
+    ALL_CHALLENGES,
+    HARD_STRUCTURAL_CHALLENGES,
+    clear_baseline_cache,
+    generate_competition,
     list_manifest_task_ids,
     load_competition_from_manifest,
+)
+from halo.environments.tasks.ml_scientist.metrics import (
+    HIGHER_IS_BETTER,
+    beat_baseline,
+    compute_skill_reward,
     log_loss,
     macro_f1,
     pr_auc,
@@ -47,6 +55,7 @@ from halo.environments.tasks.ml_scientist import (
     rmsle,
     roc_auc,
 )
+from halo.environments.tools.definitions import NativeToolResult
 from halo.rewards.scorers.base import ScoreResult
 from scripts.before_training.create_whitecircle_policies import policy_specs
 from tests.common.repo import REPO_ROOT
@@ -602,7 +611,7 @@ def test_no_task_spec_or_y_test_leak_in_trajectory_context():
     spec = generate_competition(seed=55, challenges=["mnar_missingness"], use_sandbox_baseline=False)
     env = build_environment(
         "ml_scientist",
-        {"sandbox_backend": _test_backend(), "use_sandbox_baseline": False},
+        {"sandbox_backend": _test_backend(), "sandbox_python": sys.executable, "use_sandbox_baseline": False},
     )
     try:
         eids, reset_steps = env.reset(
@@ -1217,6 +1226,34 @@ def test_halo_ml_scientist_package_never_imports_forbidden_ml_packages():
             elif isinstance(node, ast.ImportFrom) and node.module:
                 top = node.module.split(".")[0]
                 assert top not in forbidden, f"{py_file.name} imports forbidden module {top!r}"
+
+
+
+
+def test_turn_budget_footer_preserves_native_tool_result_flags():
+    """Turn-budget footer must preserve unknown_tool, budget_spent, and sandbox_fault via dataclasses.replace."""
+    env = MLScientistEnvironment(sandbox_backend="local_venv_unsafe", max_turns=6, use_sandbox_baseline=False)
+    traj = Trajectory(messages=[Message.user("hi"), Message.assistant("call")])
+    state = types.SimpleNamespace(submitted=False)
+    orig = NativeToolResult(
+        tool_call_id="tc_1",
+        name="bad_tool",
+        content="Error: unknown tool",
+        success=False,
+        refused=True,
+        unknown_tool=True,
+        budget_spent=True,
+        sandbox_fault="infra_timeout",
+    )
+    updated = env._append_turn_budget_footer([orig], traj, state)
+    assert len(updated) == 1
+    res = updated[0]
+    assert "[Budget: Turn 1/6 complete" in res.content
+    assert res.unknown_tool is True
+    assert res.budget_spent is True
+    assert res.sandbox_fault == "infra_timeout"
+    assert res.refused is True
+    assert res.success is False
 
 
 if __name__ == "__main__":

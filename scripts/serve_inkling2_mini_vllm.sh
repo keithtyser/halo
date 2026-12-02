@@ -28,7 +28,7 @@ VLLM_SERVED_MODEL_NAME="${VLLM_SERVED_MODEL_NAME:-}"
 VLLM_EXTRA_ARGS="${VLLM_EXTRA_ARGS:-}"
 VLLM_WAIT_READY="${VLLM_WAIT_READY:-1}"
 VLLM_WAIT_TIMEOUT="${VLLM_WAIT_TIMEOUT:-300}"
-VLLM_ENABLE_DSPARK="${VLLM_ENABLE_DSPARK:-1}"
+VLLM_ENABLE_DSPARK="${VLLM_ENABLE_DSPARK:-0}"
 VLLM_PATCH_DIR="${VLLM_PATCH_DIR:-${SCRIPT_DIR}/vllm_patches}"
 
 HEALTH_HOST="${VLLM_HOST}"
@@ -87,7 +87,7 @@ verify_running_container() {
   running_image_id="$(docker inspect --format '{{.Image}}' "${CONTAINER_NAME}" 2>/dev/null || true)"
   expected_image_id="$(docker image inspect --format '{{.Id}}' "${VLLM_IMAGE}" 2>/dev/null || true)"
 
-  local running_model="" running_port=""
+  local running_model="" running_port="" running_dspark="0"
   local args=()
   mapfile -t args < <(docker inspect --format '{{range .Args}}{{println .}}{{end}}' "${CONTAINER_NAME}" 2>/dev/null || true)
 
@@ -120,12 +120,18 @@ verify_running_container() {
       --port=*)
         running_port="${arg#--port=}"
         ;;
+      --speculative-config|--speculative-config=*)
+        running_dspark="1"
+        ;;
     esac
     ((i += 1))
   done
   running_model="${running_model%/}"
 
   local mismatches=()
+  if [[ "${running_dspark}" != "${VLLM_ENABLE_DSPARK}" ]]; then
+    mismatches+=("dspark=${running_dspark} (expected ${VLLM_ENABLE_DSPARK})")
+  fi
   if [[ "${running_image}" != "${VLLM_IMAGE}" ]] && { [[ -z "${expected_image_id}" ]] || [[ "${running_image_id}" != "${expected_image_id}" ]]; }; then
     mismatches+=("image (running=${running_image:-<unknown>}, expected=${VLLM_IMAGE})")
   fi

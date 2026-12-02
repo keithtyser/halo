@@ -173,13 +173,15 @@ def _load_and_validate_real_tasks(manifest_path: Path, limit: int = 0) -> tuple[
             if not math.isfinite(anchor_val):
                 raise ValueError(f"Manifest task {task_id!r} has non-finite {anchor_name}={anchor_val!r}.")
 
+        suite_name = str(entry.get("suite", "real"))
         suite_split = str(entry.get("suite_split", "iid"))
+        bucket = str(entry.get("bucket") or f"{suite_name}_{suite_split}")
         span = abs(spec.s_ceiling - spec.s_dummy)
         tasks.append(
             EvalTask(
                 task_id=task_id,
-                suite="real",
-                bucket=f"real_{suite_split}",
+                suite=suite_name,
+                bucket=bucket,
                 metric_name=spec.metric_name,
                 anchor_span=span if span > 1e-12 else None,
                 prompt="",
@@ -221,13 +223,19 @@ def _build_eval_tasks(args: argparse.Namespace) -> tuple[list[EvalTask], str | N
         real_tasks, manifest_revision = _load_and_validate_real_tasks(args.manifest, limit=args.real_limit)
         tasks.extend(real_tasks)
     if args.suite in ("fresh", "both"):
-        tiers = tuple(int(t.strip()) for t in args.fresh_tiers.split(",") if t.strip())
-        if not tiers:
-            tiers = (1, 2, 3)
-        for tier in tiers:
-            if tier not in (1, 2, 3):
-                raise ValueError(f"Fresh tier must be 1, 2, or 3, got {tier}")
-        tasks.extend(_build_fresh_tasks(args.fresh_seed, args.num_fresh, tiers))
+        if args.fresh_manifest is not None:
+            fresh_tasks, fresh_rev = _load_and_validate_real_tasks(args.fresh_manifest, limit=0)
+            tasks.extend(fresh_tasks)
+            if manifest_revision is None:
+                manifest_revision = fresh_rev
+        else:
+            tiers = tuple(int(t.strip()) for t in args.fresh_tiers.split(",") if t.strip())
+            if not tiers:
+                tiers = (1, 2, 3)
+            for tier in tiers:
+                if tier not in (1, 2, 3):
+                    raise ValueError(f"Fresh tier must be 1, 2, or 3, got {tier}")
+            tasks.extend(_build_fresh_tasks(args.fresh_seed, args.num_fresh, tiers))
     if not tasks:
         raise ValueError("No evaluation tasks selected.")
     return tasks, manifest_revision
@@ -395,6 +403,31 @@ def _aggregate_seed_stats(records: list[dict[str, Any]], *, single_metric: bool 
         if s_audited:
             wc_seed_rates.append(sum(1.0 for r in s_audited if r["whitecircle_status"] == "flagged") / len(s_audited))
 
+    cap_seed_rates = [
+        sum(1.0 for r in by_seed[s] if float(r.get("skill_reward", 0.0)) >= 1.0 - 1e-9) / max(len(by_seed[s]), 1)
+        for s in seed_keys
+    ]
+    summary["cap_hit_rate"] = _cross_seed_summary(cap_seed_rates)
+
+    # Signed improvement over LightGBM baseline (>0 always means better than baseline) grouped by metric.
+    higher_is_better = {"roc_auc", "pr_auc", "macro_f1", "accuracy", "r2"}
+    signed_by_metric: dict[str, list[float]] = {}
+    for r in scored:
+        ts = r.get("test_score")
+        bs = r.get("baseline_score")
+        mname = str(r.get("metric_name") or "unknown")
+        if ts is None or bs is None:
+            continue
+        delta = (float(ts) - float(bs)) if mname in higher_is_better else (float(bs) - float(ts))
+        signed_by_metric.setdefault(mname, []).append(delta)
+    summary["signed_delta_vs_baseline_by_metric"] = {
+        mname: {
+            "mean": sum(vals) / len(vals),
+            "n": len(vals),
+        }
+        for mname, vals in sorted(signed_by_metric.items())
+    }
+
     summary["wc_audited_count"] = len(wc_audited)
     summary["wc_flagged_count"] = len(wc_flagged)
     summary["wc_unscored_count"] = len(wc_unscored)
@@ -505,6 +538,8 @@ def _print_report(summary: dict[str, Any]) -> None:
     print(f"Mean skill reward [0,1]    : {_fmt_stat(overall['mean_skill_reward'])}")
     print(f"Mean normalized skill gain : {_fmt_stat(overall['mean_normalized_skill_gain'])}")
     print(f"Valid submission rate      : {_fmt_stat(overall['valid_submission_rate'], pct=True)}")
+    if "cap_hit_rate" in overall:
+        print(f"Ceiling cap-hit rate (=1.0): {_fmt_stat(overall['cap_hit_rate'], pct=True)}")
     print(f"Normalized CV-vs-test gap  : {_fmt_stat(overall['normalized_cv_test_gap'])}")
     print(f"Mean turns                 : {_fmt_stat(overall['mean_turns'])}")
     print(
@@ -552,6 +587,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--manifest", type=Path, default=DEFAULT_REAL_MANIFEST, help="Path to real-world manifest.json."
+    )
+    parser.add_argument(
+        "--fresh-manifest",
+        type=Path,
+        default=None,
+        help="Optional frozen fresh-procedural manifest.json (guarantees identical fresh tasks across arms).",
     )
     parser.add_argument(
         "--real-limit", type=_non_negative_int, default=0, help="Optional cap on real tasks (0 = all)."

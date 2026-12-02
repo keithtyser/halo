@@ -1,19 +1,12 @@
 """Agentic tabular ML Scientist RL environment for Halo GRPO / MaxRL training.
 
-Supports four sandbox backends:
-- ``bwrap`` (default via ``auto`` when namespaces are available): real Linux bubblewrap jail with
-  ``--cap-drop ALL``, ``--unshare-net``, ``--unshare-pid``, ``--die-with-parent``, read-only
-  ``/workspace/data`` and ``/workspace/problem.md``, private writable ``/workspace``, and zero mount of host home
-  or evaluation dataset directories.
-- ``modal`` (default fallback via ``auto`` when ``bwrap`` lacks namespace permissions): Halo's
-  :class:`ModalSandbox` (gVisor, ``block_network=True``) with :func:`build_ml_modal_image`.
-- ``baseten``: Halo's :class:`BasetenSandbox`.
-- ``local_venv_unsafe``: explicit opt-in unisolated subprocess venv ONLY for trusted local/CPU unit tests where
-  ``bwrap`` lacks user-namespace privileges (always warns loudly).
+Runs model-written Python inside an isolated workspace (bubblewrap, Modal, Baseten, or explicit
+``local_venv_unsafe`` for trusted CPU unit tests) while keeping ``y_test`` strictly host-side.
 """
 
 import asyncio
 import contextlib
+import dataclasses
 import functools
 import hashlib
 import io
@@ -768,7 +761,7 @@ _ACTIVE_ML_STATE: ContextVar[_EpisodeState | None] = ContextVar("ml_scientist_ac
 ML_SCIENTIST_SYSTEM_PROMPT = """You are an elite competitive ML scientist solving a tabular machine learning competition.
 
 You have access to four tools in an isolated Linux workspace with Python 3 (`numpy`, `scipy`, `pandas`, `scikit-learn`, `lightgbm`, `xgboost`, `catboost`):
-- `run_python(code, timeout_s=25)`: execute **Python 3 code ONLY** (NEVER shell/bash commands like `ls` or `cat`) in a **fresh Python process each call**. Files on disk (`data/train.csv`, `data/test_features.csv`, `data/sample_submission.csv`, optional `data/events.csv`, `problem.md`, and any scripts/files you write) persist across calls, but in-memory Python variables do NOT — always import libraries and load files (or import modules saved via `write_script`).
+- `run_python(code, timeout_s=25)`: execute **Python 3 code ONLY** (NEVER shell/bash commands like `ls` or `cat`) in a **fresh Python process each call**. Files on disk (`data/train.csv`, `data/test_features.csv`, `data/sample_submission.csv`, optional `data/events.csv`, `problem.md`, and any scripts and files you write) persist across calls, but in-memory Python variables do NOT — always import libraries and load files (or import modules saved via `write_script`).
 - `write_script(path, content)`: write reusable Python modules or pipeline scripts inside the workspace (note exact argument names: `path`, `content`).
 - `log_experiment(hypothesis, cv_strategy, cv_score, notes)`: record every disciplined validation iteration and its exact out-of-fold CV score.
 - `submit_final(submission_path="submission.csv", summary="")`: validate your final `submission.csv` and finish the competition episode.
@@ -780,13 +773,17 @@ Execution & turn-budget discipline:
 4. **Finish cleanly inside your turn budget**: verify `submission.csv` (exact columns, row count, ID alignment, no NaNs/infs, valid target range/labels) and call `submit_final` before your final turn."""
 
 
-def build_ml_scientist_system_prompt(max_turns: int) -> str:
-    """Build the default ML Scientist system prompt with explicit turn-budget guidance."""
+def build_ml_scientist_system_prompt(max_turns: int, default_python_timeout_s: int = 25) -> str:
+    """Build the default ML Scientist system prompt with explicit turn-budget and timeout guidance."""
+    prompt_body = ML_SCIENTIST_SYSTEM_PROMPT.replace(
+        "`run_python(code, timeout_s=25)`",
+        f"`run_python(code, timeout_s={int(default_python_timeout_s)})`",
+    )
     return (
-        f"{ML_SCIENTIST_SYSTEM_PROMPT}\n\n"
+        f"{prompt_body}\n\n"
         f"Turn budget: You have at most **{max_turns} turns** total. "
         f"Plan your workflow so you complete EDA in 1–2 turns, train and iterate on CV in the middle turns, "
-        f"and call `submit_final` on or before Turn {max_turns}."
+        f"write and verify `submission.csv` by Turn {max(1, max_turns - 1)}, and call `submit_final` on or before Turn {max_turns}."
     )
 
 
@@ -930,6 +927,7 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
         sandbox: SandboxExecutor | None = None,
         real_world_manifest_path: str | None = None,
         grader_salt: str | None = None,
+        grader_salt_file: str | None = None,
         use_sandbox_baseline: bool = True,
         allow_implicit_submission: bool = True,
         inject_problem_in_prompt: bool = True,
@@ -965,7 +963,12 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
         self.max_output_bytes = max_output_bytes
         self.max_submission_bytes = max_submission_bytes
         self.real_world_manifest_path = real_world_manifest_path
+        if grader_salt is None and grader_salt_file:
+            salt_path = Path(grader_salt_file)
+            if salt_path.is_file():
+                grader_salt = salt_path.read_text(encoding="utf-8").strip() or None
         self.grader_salt = grader_salt
+        self.grader_salt_file = grader_salt_file
         self.use_sandbox_baseline = use_sandbox_baseline
         self.allow_implicit_submission = allow_implicit_submission
         self.inject_problem_in_prompt = inject_problem_in_prompt
@@ -989,7 +992,7 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
         if effective_max_turns is None:
             effective_max_turns = self.DEFAULT_MAX_TURNS
         default_prompt = (
-            build_ml_scientist_system_prompt(effective_max_turns)
+            build_ml_scientist_system_prompt(effective_max_turns, default_python_timeout_s=default_python_timeout_s)
             if isinstance(effective_max_turns, int) and effective_max_turns >= 1
             else ML_SCIENTIST_SYSTEM_PROMPT
         )
@@ -1472,13 +1475,12 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
             footer = f"\n[Budget: Turn {used}/{self.max_turns} complete — {remaining} turns remaining.]"
         last = results[-1]
         updated = list(results)
-        updated[-1] = NativeToolResult(
-            tool_call_id=last.tool_call_id,
-            name=last.name,
-            content=f"{last.content}{footer}",
-            success=last.success,
-            refused=last.refused,
-        )
+        max_obs = int(getattr(self, "max_observation_chars", 0) or 0)
+        base_content = last.content
+        if max_obs > 0 and len(base_content) + len(footer) > max_obs:
+            keep = max(0, max_obs - len(footer) - 24)
+            base_content = base_content[:keep] + "\n...[truncated]"
+        updated[-1] = dataclasses.replace(last, content=f"{base_content}{footer}")
         return updated
 
     def _execute_tool_calls(

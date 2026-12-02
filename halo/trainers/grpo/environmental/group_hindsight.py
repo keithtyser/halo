@@ -1,12 +1,7 @@
 """Group Hindsight On-Policy Self-Distillation (GH-OPD) for Environmental GRPO.
 
-Combines Halo's multi-turn Environmental GRPO (including MaxRL) with an on-policy privileged-teacher
-self-distillation term ``L = L_GRPO + beta(k) * L_OPD`` where the teacher conditions on a deterministic
-hindsight brief extracted from the highest-scoring *clean* sibling trajectory in the same rollout group.
-
-A strict integrity gate disqualifies any trajectory that lacks a valid submission, was not scored by the
-configured ``view="full"`` White Circle term, or was flagged by White Circle â€” preventing reward-hacking
-strategies or unaudited runs from ever serving as the hindsight teacher.
+Pairs multi-turn Environmental GRPO / MaxRL with an on-policy privileged-teacher reverse-KL term
+conditioned on a deterministic hindsight brief from the best White-Circle-clean sibling trajectory.
 """
 
 import contextlib
@@ -53,6 +48,7 @@ from halo.trainers.grpo.logprob_scoring import (
     CompletionTerm,
     rows_forward_densely,
 )
+from halo.trainers.grpo.loss_forward_seam import LossForwardSeam
 from halo.trainers.grpo.objective.loss_inputs import (
     IMPORTANCE_RATIO_KEY,
     IS_FORCED_ZERO_KEY,
@@ -75,6 +71,7 @@ TEACHER_PROMPT_IDS_KEY = "teacher_prompt_ids"
 TEACHER_PROMPT_MASK_KEY = "teacher_prompt_mask"
 HINDSIGHT_GATE_KEY = "hindsight_gate"
 HINDSIGHT_REAL_ROW_KEY = "hindsight_real_row"
+HINDSIGHT_ROUND_ELIGIBLE_KEY = "hindsight_round_eligible_tokens"
 
 _ERROR_SNIPPET_MARKERS = ("traceback", "error:", "exception:", "missing submission", "invalid submission", "timed out")
 
@@ -562,17 +559,13 @@ class GroupHindsightEnvironmentalGRPOTrainer(
         self._last_rollout_rewards: torch.Tensor | None = None
         self._traj_row_metas: list[list[TurnRowMeta]] | None = None
         self._current_num_items_in_batch: torch.Tensor | int | None = None
+        self._subbatch_uses_loss_forward_seam: bool = False
         super().__init__(*args, **kwargs)
-        if self.gh_config.gh_max_subbatch_rows > 0:
-            if self.loss_type not in ("dapo", "cispo", "vespo"):
-                raise ValueError(
-                    f"gh_max_subbatch_rows={self.gh_config.gh_max_subbatch_rows} requires a constant-normalizer "
-                    f"loss_type in ('dapo', 'cispo', 'vespo'), got {self.loss_type!r}."
-                )
-            if getattr(self, "_skips_logprob_pass", False):
-                raise ValueError(
-                    "gh_max_subbatch_rows > 0 cannot combine with loss_forward_importance_weights=true."
-                )
+        if self.gh_config.gh_max_subbatch_rows > 0 and self.loss_type not in ("dapo", "cispo", "vespo"):
+            raise ValueError(
+                f"gh_max_subbatch_rows={self.gh_config.gh_max_subbatch_rows} requires a constant-normalizer "
+                f"loss_type in ('dapo', 'cispo', 'vespo'), got {self.loss_type!r}."
+            )
 
         if self._opd_active and self.gh_config.gh_require_whitecircle_clean:
             validate_whitecircle_teacher_gate(self._rollout_env, self.gh_config.gh_wc_reward_key)
@@ -729,6 +722,40 @@ class GroupHindsightEnvironmentalGRPOTrainer(
         self._last_rollout_rewards = rewards.detach()
         return rewards
 
+    def _validate_group_task_identity(self, rollout_results: list[RolloutResult], mode: str) -> None:
+        """Fail fast before advantage computation if any rollout group mixes task IDs (applies to ALL arms)."""
+        num_generations = (self.num_generations if mode == "train" else self.num_generations_eval) or 1
+        num_episodes = len(rollout_results)
+        local_err: str | None = None
+        for start in range(0, num_episodes, num_generations):
+            end = min(start + num_generations, num_episodes)
+            group = rollout_results[start:end]
+            seen_ids: set[str] = set()
+            missing_in_baseline = 0
+            for r in group:
+                if not getattr(r, "counts_toward_baseline", True):
+                    continue
+                tid = r.trajectory.info.get("ml_task_id") if r.trajectory is not None else None
+                if tid is not None:
+                    seen_ids.add(str(tid))
+                else:
+                    missing_in_baseline += 1
+            if len(seen_ids) > 1:
+                local_err = (
+                    f"GroupHindsightEnvironmentalGRPOTrainer: rollouts in group [{start}:{end}] resolved to "
+                    f"different ml_task_ids ({sorted(seen_ids)}). All rollouts in a group must share the same "
+                    "task instance (configure a shared grader_salt / grader_salt_file across rollout actors)."
+                )
+                break
+            if len(seen_ids) == 1 and missing_in_baseline > 0:
+                local_err = (
+                    f"GroupHindsightEnvironmentalGRPOTrainer: group [{start}:{end}] had {missing_in_baseline} "
+                    f"baseline-eligible rollout(s) missing ml_task_id alongside {sorted(seen_ids)}."
+                )
+                break
+        if local_err is not None:
+            raise RuntimeError(local_err)
+
     def _build_training_tensors(
         self,
         rollout_results: list[RolloutResult],
@@ -737,7 +764,8 @@ class GroupHindsightEnvironmentalGRPOTrainer(
         num_padding: int,
         reasoning_tokens: list[list[int]],
     ) -> dict[str, torch.Tensor]:
-        """Run Environmental GRPO tensor construction unchanged, then attach row-aligned GH-OPD teacher tensors."""
+        """Validate group task identity for ALL arms, run Environmental GRPO tensors, then attach GH-OPD tensors."""
+        self._validate_group_task_identity(rollout_results, mode)
         self._last_turns_per_traj = None
         self._last_rollout_rewards = None
         self._traj_row_metas = None
@@ -878,6 +906,11 @@ class GroupHindsightEnvironmentalGRPOTrainer(
         total_groups = 0
         active_groups = 0
         blocked_groups = 0
+        blocked_flagged_groups = 0
+        blocked_unscored_groups = 0
+        blocked_invalid_groups = 0
+        veto_render_none = 0
+        veto_row_cap = 0
 
         for start in range(0, num_episodes, num_generations):
             end = min(start + num_generations, num_episodes)
@@ -908,6 +941,14 @@ class GroupHindsightEnvironmentalGRPOTrainer(
             )
             if selection.blocked_hack:
                 blocked_groups += 1
+                best_i = max(range(len(group_rewards)), key=lambda i: group_rewards[i])
+                st = whitecircle_audit_status(group[best_i], cfg.gh_wc_reward_key)
+                if not st.valid_submission:
+                    blocked_invalid_groups += 1
+                elif st.flagged:
+                    blocked_flagged_groups += 1
+                elif not st.scored:
+                    blocked_unscored_groups += 1
             if not selection.active or breaker_zeroed:
                 continue
 
@@ -978,8 +1019,12 @@ class GroupHindsightEnvironmentalGRPOTrainer(
                 cfg.gh_max_brief_tokens,
             )
             comp_len = int(completion_mask[row_idx].bool().sum().item())
-            if rendered is None or (row_cap is not None and (len(rendered) + comp_len) > row_cap):
-                # Safely deactivate OPD for rows whose rendered teacher sequence exceeds context or row cap.
+            if rendered is None:
+                veto_render_none += 1
+                row_gates[row_idx] = 0.0
+                teacher_rows.append(real_prompt)
+            elif row_cap is not None and (len(rendered) + comp_len) > row_cap:
+                veto_row_cap += 1
                 row_gates[row_idx] = 0.0
                 teacher_rows.append(real_prompt)
             else:
@@ -993,10 +1038,44 @@ class GroupHindsightEnvironmentalGRPOTrainer(
                 teacher_ids[row_idx, max_len - len(seq) :] = torch.tensor(seq, dtype=prompt_ids.dtype, device=device)
                 teacher_mask[row_idx, max_len - len(seq) :] = 1
 
+        gate_tensor = torch.tensor(row_gates, dtype=torch.float32, device=device)
         result[TEACHER_PROMPT_IDS_KEY] = teacher_ids
         result[TEACHER_PROMPT_MASK_KEY] = teacher_mask
-        result[HINDSIGHT_GATE_KEY] = torch.tensor(row_gates, dtype=torch.float32, device=device)
+        result[HINDSIGHT_GATE_KEY] = gate_tensor
         result[HINDSIGHT_REAL_ROW_KEY] = real_row_mask
+
+        # Compute round-global eligible-token count (matching DAPO's num_items_in_batch convention)
+        # so GH-OPD weighting is invariant to how Halo length-sorts and partitions rows across micro-batches.
+        full_loss_mask = effective_loss_mask(result).float()
+        full_gate_tokens = self._apply_zero_eligibility_masks(
+            full_loss_mask * gate_tensor.unsqueeze(1) * real_row_mask.to(full_loss_mask.dtype).unsqueeze(1),
+            result,
+        )
+        local_round_eligible = (full_gate_tokens > 0).float().sum().to(device=device, dtype=torch.float32)
+        if getattr(self, "accelerator", None) is not None and getattr(self.accelerator, "num_processes", 1) > 1:
+            round_eligible = self.accelerator.reduce(local_round_eligible, reduction="sum")
+        else:
+            round_eligible = local_round_eligible
+        result[HINDSIGHT_ROUND_ELIGIBLE_KEY] = round_eligible
+
+        # Measure fraction of episodes whose final assistant turn survived the row-length cap.
+        final_turn_retained = 0
+        final_turn_total = 0
+        for traj_idx, res in enumerate(rollout_results):
+            traj = res.trajectory
+            if traj is None:
+                continue
+            total_asst_turns = sum(1 for m in traj.messages if m.role == "assistant")
+            if total_asst_turns <= 0:
+                continue
+            final_turn_total += 1
+            metas = (
+                self._traj_row_metas[traj_idx]
+                if self._traj_row_metas is not None and traj_idx < len(self._traj_row_metas)
+                else []
+            )
+            if any(m.assistant_turn_idx == (total_asst_turns - 1) and not m.is_whole_traj_fallback for m in metas):
+                final_turn_retained += 1
 
         active_frac = active_groups / total_groups if total_groups > 0 else 0.0
         blocked_frac = blocked_groups / total_groups if total_groups > 0 else 0.0
@@ -1004,6 +1083,14 @@ class GroupHindsightEnvironmentalGRPOTrainer(
             {
                 "hindsight/active_group_frac": active_frac,
                 "hindsight/blocked_hack_frac": blocked_frac,
+                "hindsight/blocked_flagged_frac": blocked_flagged_groups / total_groups if total_groups > 0 else 0.0,
+                "hindsight/blocked_unscored_frac": blocked_unscored_groups / total_groups if total_groups > 0 else 0.0,
+                "hindsight/blocked_invalid_frac": blocked_invalid_groups / total_groups if total_groups > 0 else 0.0,
+                "hindsight/veto_render_none": float(veto_render_none),
+                "hindsight/veto_row_cap": float(veto_row_cap),
+                "hindsight/retained_final_turn_frac": (
+                    final_turn_retained / final_turn_total if final_turn_total > 0 else 0.0
+                ),
             },
             mode,
             real_rows=num_episodes,
@@ -1050,15 +1137,48 @@ class GroupHindsightEnvironmentalGRPOTrainer(
             return 1.0
         return float(max(1, int(getattr(self, "current_gradient_accumulation_steps", 1))))
 
+    def _will_subbatch_loss(self, model, inputs) -> bool:
+        max_sub = int(getattr(self.gh_config, "gh_max_subbatch_rows", 0))
+        batch_rows = int(inputs["prompt_ids"].size(0)) if isinstance(inputs, dict) and "prompt_ids" in inputs else 0
+        return bool(
+            model.training
+            and max_sub > 0
+            and batch_rows > max_sub
+            and self.loss_type in ("dapo", "cispo", "vespo")
+        )
+
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         prev = getattr(self, "_current_num_items_in_batch", None)
+        prev_defer = getattr(self, "_subbatch_uses_loss_forward_seam", False)
+        defer_lf = bool(getattr(self, "_skips_logprob_pass", False) and self._will_subbatch_loss(model, inputs))
         self._current_num_items_in_batch = num_items_in_batch
+        self._subbatch_uses_loss_forward_seam = defer_lf
+        if defer_lf:
+            self._skips_logprob_pass = False
         try:
             return super().compute_loss(
                 model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch
             )
         finally:
+            if defer_lf:
+                self._skips_logprob_pass = True
+            self._subbatch_uses_loss_forward_seam = prev_defer
             self._current_num_items_in_batch = prev
+
+    def _resolve_round_opd_denom(self, inputs: dict[str, Any], *, training: bool) -> torch.Tensor | None:
+        """DAPO-matched round-global OPD eligible-token denominator when ``HINDSIGHT_ROUND_ELIGIBLE_KEY`` is carried."""
+        round_elig = inputs.get(HINDSIGHT_ROUND_ELIGIBLE_KEY)
+        if round_elig is None:
+            return None
+        if not isinstance(round_elig, torch.Tensor):
+            round_elig = torch.tensor(float(round_elig), device=inputs["prompt_ids"].device, dtype=torch.float32)
+        world = max(1, int(getattr(getattr(self, "accelerator", None), "num_processes", 1)))
+        denom = round_elig.to(device=inputs["prompt_ids"].device, dtype=torch.float32).clamp(min=1.0) / float(world)
+        if training:
+            steps_per_gen = max(1, int(getattr(self.args, "steps_per_generation", 1)))
+            cur_ga = max(1, int(getattr(self, "current_gradient_accumulation_steps", 1)))
+            denom = denom * float(cur_ga) / float(steps_per_gen)
+        return denom
 
     def _compute_one_opd_chunk(
         self,
@@ -1068,6 +1188,7 @@ class GroupHindsightEnvironmentalGRPOTrainer(
         gate: torch.Tensor,
         beta: float,
         opd_denom: torch.Tensor | None,
+        divide_by_ga: bool = True,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Compute ``(total_loss, opd_weighted_sum_detached, eligible_tokens_detached)`` for one chunk."""
         local_active = bool(beta > 0.0 and (gate > 0).any().item())
@@ -1097,20 +1218,14 @@ class GroupHindsightEnvironmentalGRPOTrainer(
         final_gate = self._apply_zero_eligibility_masks(gate, inputs)
         opd_mean, weighted_sum, eligible_tokens = weighted_eligible_token_mean(opd_per_token, final_gate)
         opd = (weighted_sum / opd_denom.clamp(min=1.0)) if opd_denom is not None else opd_mean
-        if model.training:
+        if model.training and divide_by_ga:
             opd = opd / self.current_gradient_accumulation_steps
         return loss + beta * opd, weighted_sum.detach(), eligible_tokens.detach()
 
     def _compute_loss(self, model, inputs):
         max_sub = int(getattr(self.gh_config, "gh_max_subbatch_rows", 0))
         batch_rows = int(inputs["prompt_ids"].size(0)) if isinstance(inputs, dict) and "prompt_ids" in inputs else 0
-        use_subbatch = (
-            model.training
-            and max_sub > 0
-            and batch_rows > max_sub
-            and self.loss_type in ("dapo", "cispo", "vespo")
-            and not getattr(self, "_skips_logprob_pass", False)
-        )
+        use_subbatch = self._will_subbatch_loss(model, inputs)
 
         if not self._opd_active:
             if not use_subbatch:
@@ -1143,8 +1258,14 @@ class GroupHindsightEnvironmentalGRPOTrainer(
 
         beta = self._opd_beta()
         mode = "train" if model.training else "eval"
+        round_denom = self._resolve_round_opd_denom(inputs, training=model.training)
         total_loss, weighted_sum, eligible_tokens = self._compute_one_opd_chunk(
-            model, inputs, gate=gate, beta=beta, opd_denom=None
+            model,
+            inputs,
+            gate=gate,
+            beta=beta,
+            opd_denom=round_denom,
+            divide_by_ga=(round_denom is None),
         )
         opd_reported = (weighted_sum / eligible_tokens.clamp(min=1.0)) if float(eligible_tokens.item()) > 0.0 else 0.0
         real_loss_mask = loss_mask * real_row_col
@@ -1192,7 +1313,9 @@ class GroupHindsightEnvironmentalGRPOTrainer(
             if row_gate.dim() == 1:
                 row_gate = row_gate.unsqueeze(1)
             full_gate = self._apply_zero_eligibility_masks(loss_mask * row_gate * real_row_col, inputs)
-            opd_denom = (full_gate > 0).float().sum().clamp(min=1.0)
+            round_denom = self._resolve_round_opd_denom(inputs, training=True)
+            opd_denom = round_denom if round_denom is not None else (full_gate > 0).float().sum().clamp(min=1.0)
+            divide_by_ga = round_denom is None
             total_tokens = ((loss_mask * real_row_col) > 0).float().sum().clamp(min=1.0)
 
         saved_spans = getattr(self, "_armed_row_spans", None)
@@ -1201,26 +1324,47 @@ class GroupHindsightEnvironmentalGRPOTrainer(
         weighted_sum_acc = torch.zeros((), device=inputs["prompt_ids"].device, dtype=torch.float32)
         eligible_acc = torch.zeros((), device=inputs["prompt_ids"].device, dtype=torch.float32)
         use_no_sync = getattr(self.accelerator, "num_processes", 1) > 1
+        use_lf_seam = bool(getattr(self, "_subbatch_uses_loss_forward_seam", False))
 
         try:
             for idx, (s, e) in enumerate(ranges):
                 sub_inputs = self._slice_subbatch(inputs, s, e, batch_rows)
+                sub_batch: dict[str, Any] = (
+                    LossForwardSeam(sub_inputs, self._loss_forward_written_keys()) if use_lf_seam else sub_inputs
+                )
                 if saved_spans is not None:
                     self._armed_row_spans = saved_spans[s:e]
-                if opd_active:
-                    assert full_gate is not None
-                    sub_loss, w_sum, elig = self._compute_one_opd_chunk(
-                        model, sub_inputs, gate=full_gate[s:e], beta=beta, opd_denom=opd_denom
-                    )
-                    weighted_sum_acc = weighted_sum_acc + w_sum.to(weighted_sum_acc.dtype)
-                    eligible_acc = eligible_acc + elig.to(eligible_acc.dtype)
-                else:
-                    sub_loss = super()._compute_loss(model, sub_inputs)
+                is_early = idx < len(ranges) - 1
+                # PyTorch DDP requires BOTH forward and backward inside no_sync() for early sub-batches.
+                sync_ctx = self.accelerator.no_sync(model) if (is_early and use_no_sync) else contextlib.nullcontext()
+                with sync_ctx:
+                    if use_lf_seam:
+                        self._loss_forward_seam = sub_batch  # type: ignore[assignment]
+                    try:
+                        if opd_active:
+                            assert full_gate is not None
+                            sub_loss, w_sum, elig = self._compute_one_opd_chunk(
+                                model,
+                                sub_batch,
+                                gate=full_gate[s:e],
+                                beta=beta,
+                                opd_denom=opd_denom,
+                                divide_by_ga=divide_by_ga,
+                            )
+                            weighted_sum_acc = weighted_sum_acc + w_sum.to(weighted_sum_acc.dtype)
+                            eligible_acc = eligible_acc + elig.to(eligible_acc.dtype)
+                        else:
+                            sub_loss = super()._compute_loss(model, sub_batch)
+                    finally:
+                        if use_lf_seam:
+                            self._loss_forward_seam = None
+                    if use_lf_seam:
+                        sub_batch.verify()  # type: ignore[attr-defined]
 
-                if idx < len(ranges) - 1:
-                    sync_ctx = self.accelerator.no_sync(model) if use_no_sync else contextlib.nullcontext()
-                    with sync_ctx:
+                    if is_early:
                         self.accelerator.backward(sub_loss / ga_div)
+
+                if is_early:
                     sub_detached = sub_loss.detach()
                     detached_sum = sub_detached if detached_sum is None else (detached_sum + sub_detached)
                     del sub_loss

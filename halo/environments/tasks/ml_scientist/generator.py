@@ -24,6 +24,7 @@ import pandas as pd
 from scipy.optimize import brentq
 from scipy.special import expit
 
+from halo.env import env_str
 from halo.environments.tasks.ml_scientist.metrics import (
     HIGHER_IS_BETTER,
     evaluate_metric,
@@ -35,10 +36,10 @@ DEFAULT_BASELINE_PYTHON = "/home/keith/venvs/ml_sandbox/bin/python"
 
 # Per-process secret grader salt unless pinned via HALO_ML_GRADER_SALT (keeps group siblings identical while
 # preventing an agent from regenerating y_test from visible task metadata).
-_PROCESS_GRADER_SALT: str = os.environ.get("HALO_ML_GRADER_SALT") or secrets.token_hex(16)
+_PROCESS_GRADER_SALT: str = env_str("HALO_ML_GRADER_SALT") or secrets.token_hex(16)
 
-_BASELINE_CACHE_LOCK = threading.Lock()
-_BASELINE_CACHE: dict[tuple[Any, ...], tuple[float, str]] = {}
+_baseline_cache_lock = threading.Lock()
+_baseline_cache: dict[tuple[Any, ...], tuple[float, str]] = {}
 
 ALL_CHALLENGES: tuple[str, ...] = (
     "chronological_drift",
@@ -948,8 +949,8 @@ def _render_problem_md(
 
 def clear_baseline_cache() -> None:
     """Clear the in-memory baseline score cache (useful for isolated tests)."""
-    with _BASELINE_CACHE_LOCK:
-        _BASELINE_CACHE.clear()
+    with _baseline_cache_lock:
+        _baseline_cache.clear()
 
 
 def generate_competition(
@@ -964,7 +965,7 @@ def generate_competition(
     baseline_python: str = DEFAULT_BASELINE_PYTHON,
 ) -> CompetitionSpec:
     """Deterministically generate a realistic tabular ML competition using a grader-keyed RNG and opaque task ID."""
-    salt = grader_salt if grader_salt is not None else (os.environ.get("HALO_ML_GRADER_SALT") or _PROCESS_GRADER_SALT)
+    salt = grader_salt if grader_salt is not None else (env_str("HALO_ML_GRADER_SALT") or _PROCESS_GRADER_SALT)
     meta_rng = _derive_keyed_rng(salt, "meta", int(seed), int(tier))
     feature_rng = _derive_keyed_rng(salt, "features", int(seed), int(tier))
     outcome_rng = _derive_keyed_rng(salt, "outcome", int(seed), int(tier))
@@ -1367,8 +1368,8 @@ def generate_competition(
         bool(sandbox_available),
         baseline_python if sandbox_available else "",
     )
-    with _BASELINE_CACHE_LOCK:
-        cached = _BASELINE_CACHE.get(cache_key)
+    with _baseline_cache_lock:
+        cached = _baseline_cache.get(cache_key)
 
     if cached is not None:
         raw_base_score, base_kind_raw = cached
@@ -1384,8 +1385,8 @@ def generate_competition(
             python_executable=baseline_python,
         )
         base_kind_raw = "lgbm_5fold"
-        with _BASELINE_CACHE_LOCK:
-            _BASELINE_CACHE[cache_key] = (raw_base_score, base_kind_raw)
+        with _baseline_cache_lock:
+            _baseline_cache[cache_key] = (raw_base_score, base_kind_raw)
     else:
         raw_base_preds = _fit_predict_numpy_proxy_gbdt(
             train_features_df.drop(columns=[skin.id_col]),
@@ -1399,8 +1400,8 @@ def generate_competition(
             resolved_metric, y_test, raw_base_preds, task_type=task_type, class_labels=class_labels
         )
         base_kind_raw = "numpy_proxy"
-        with _BASELINE_CACHE_LOCK:
-            _BASELINE_CACHE[cache_key] = (raw_base_score, base_kind_raw)
+        with _baseline_cache_lock:
+            _baseline_cache[cache_key] = (raw_base_score, base_kind_raw)
 
     s_base, was_anchored = _anchor_base_score(raw_base_score, s_dummy, s_ceiling, higher_is_better)
     validate_reward_anchors(s_dummy, s_base, s_ceiling, higher_is_better)

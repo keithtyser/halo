@@ -20,6 +20,7 @@ from halo.trainers.grpo.environmental.group_hindsight import (
     HINDSIGHT_GATE_KEY,
     HINDSIGHT_HEADER,
     HINDSIGHT_REAL_ROW_KEY,
+    HINDSIGHT_ROUND_ELIGIBLE_KEY,
     TEACHER_PROMPT_IDS_KEY,
     TEACHER_PROMPT_MASK_KEY,
     GroupHindsightConfig,
@@ -32,7 +33,15 @@ from halo.trainers.grpo.environmental.group_hindsight import (
     weighted_eligible_token_mean,
     whitecircle_audit_status,
 )
-from halo.trainers.grpo.objective.loss_inputs import IMPORTANCE_RATIO_KEY, IS_FORCED_ZERO_KEY
+from halo.trainers.grpo.objective.loss_inputs import (
+    IMPORTANCE_RATIO_KEY,
+    IS_CORRECTED_MASK_KEY,
+    IS_FORCED_ZERO_KEY,
+    IS_SAMPLING_LOGPS_KEY,
+    NEGATIVE_ONLY_ROWS_KEY,
+    UNCLAMPED_REF_LOGPS_KEY,
+)
+from halo.trainers.metrics.world_metrics import WorldMetrics
 from tests.common.models import TINY_QWEN3_CONFIG
 
 
@@ -839,6 +848,188 @@ def test_subbatch_row_gradient_accumulation_matches_full_batch_exactly():
         float(logged_full["hindsight/opd_loss"]), rel=1e-4
     )
 
+
+
+
+def test_early_same_task_group_guard_runs_even_when_gh_disabled():
+    """Arm 2 (gh_enabled=False) must still reject groups whose siblings resolved to different ml_task_ids."""
+    trainer, _ = _bare_gh_trainer(
+        gh_config=GroupHindsightConfig(gh_enabled=False),
+        sdpg_config=SDPGArguments(sdpg_beta_base=0.0),
+        num_generations=2,
+    )
+    r0 = _make_result(0.8, info={"ml_task_id": "mltask_aaa"})
+    r1 = _make_result(0.2, info={"ml_task_id": "mltask_bbb"})
+    with pytest.raises(RuntimeError, match="different ml_task_ids"):
+        trainer._validate_group_task_identity([r0, r1], mode="train")
+
+
+def test_round_global_opd_denom_invariant_to_microbatch_repartitioning():
+    """With HINDSIGHT_ROUND_ELIGIBLE_KEY, summing OPD across uneven micro-batches equals one global eligible-token mean."""
+    torch.manual_seed(99)
+    base_model = Qwen3ForCausalLM(Qwen3Config(**TINY_QWEN3_CONFIG, attn_implementation="eager"))
+    init_state = {k: v.detach().clone() for k, v in base_model.state_dict().items()}
+
+    prompt_ids, prompt_mask = _left_padded([[4, 5, 6], [7, 8, 9, 10], [11, 12, 13], [14, 15, 16]])
+    teacher_ids, teacher_mask = _left_padded(
+        [[4, 5, 6, 15, 16], [7, 8, 9, 10, 15], [11, 12, 13, 15], [14, 15, 16, 15]]
+    )
+    completion_ids, _ = _right_padded([[20, 21, 22], [23, 24], [25, 26, 27], [28]])
+    completion_mask = torch.tensor([[1, 1, 1], [1, 1, 0], [1, 1, 1], [1, 0, 0]], dtype=torch.long)
+    gates = torch.tensor([1.0, 0.5, 1.0, 0.0], dtype=torch.float32)
+    round_elig = (completion_mask.float() * (gates > 0).float().unsqueeze(1)).sum()
+    num_items = completion_mask.sum().float()
+
+    def _run_partition(splits: list[slice]):
+        model = Qwen3ForCausalLM(Qwen3Config(**TINY_QWEN3_CONFIG, attn_implementation="eager")).train()
+        model.load_state_dict(init_state)
+        trainer, _ = _real_loss_gh_trainer(model, chunked=True, batch_size=1, sdpg_beta_base=0.4)
+        trainer.gh_config = GroupHindsightConfig(
+            gh_mode="dual",
+            gh_require_whitecircle_clean=False,
+            gh_max_subbatch_rows=1,
+        )
+        trainer.loss_type = "dapo"
+        trainer.args.steps_per_generation = len(splits)
+        trainer.current_gradient_accumulation_steps = len(splits)
+        trainer.loss_is_scaled_for_ga = True
+        trainer.accelerator.backward = lambda loss, **kw: loss.backward()
+        trainer.accelerator.num_processes = 1
+
+        total_loss = 0.0
+        for sl in splits:
+            batch = {
+                "prompt_ids": prompt_ids[sl].clone(),
+                "prompt_mask": prompt_mask[sl].clone(),
+                "completion_ids": completion_ids[sl].clone(),
+                "completion_mask": completion_mask[sl].clone(),
+                "advantages": torch.tensor([1.0, -0.5, 0.25, -0.25], dtype=torch.float32)[sl],
+                "num_items_in_batch": num_items.clone(),
+                TEACHER_PROMPT_IDS_KEY: teacher_ids[sl].clone(),
+                TEACHER_PROMPT_MASK_KEY: teacher_mask[sl].clone(),
+                HINDSIGHT_GATE_KEY: gates[sl].clone(),
+                HINDSIGHT_REAL_ROW_KEY: torch.ones(prompt_ids[sl].size(0), dtype=torch.bool),
+                HINDSIGHT_ROUND_ELIGIBLE_KEY: round_elig.clone(),
+            }
+            loss = trainer._compute_loss(model, batch)
+            loss.backward()
+            total_loss += float(loss.detach().item())
+        grads = {n: p.grad.detach().clone() for n, p in model.named_parameters() if p.grad is not None}
+        return total_loss, grads
+
+    # Partition A: single 4-row micro-batch; Partition B: uneven [1, 3] micro-batches; Partition C: [2, 2]
+    loss_a, grads_a = _run_partition([slice(0, 4)])
+    loss_b, grads_b = _run_partition([slice(0, 1), slice(1, 4)])
+    loss_c, grads_c = _run_partition([slice(0, 2), slice(2, 4)])
+
+    assert loss_b == pytest.approx(loss_a, rel=1e-4, abs=1e-5)
+    assert loss_c == pytest.approx(loss_a, rel=1e-4, abs=1e-5)
+    for name in grads_a:
+        assert torch.allclose(grads_b[name], grads_a[name], atol=1e-5, rtol=1e-4), f"uneven mismatch {name}"
+        assert torch.allclose(grads_c[name], grads_a[name], atol=1e-5, rtol=1e-4), f"even mismatch {name}"
+
+
+
+@pytest.mark.parametrize("opd_active", [True, False])
+def test_subbatch_with_loss_forward_importance_weights_matches_full_batch(opd_active: bool):
+    """gh_max_subbatch_rows=1 + loss_forward_importance_weights=True must match full-batch loss, grads, and metrics."""
+    torch.manual_seed(321)
+    base_model = Qwen3ForCausalLM(Qwen3Config(**TINY_QWEN3_CONFIG, attn_implementation="eager"))
+    init_state = {k: v.detach().clone() for k, v in base_model.state_dict().items()}
+
+    prompt_ids, prompt_mask = _left_padded([[4, 5, 6], [7, 8, 9, 10], [11, 12, 13], [14, 15, 16]])
+    teacher_ids, teacher_mask = _left_padded(
+        [[4, 5, 6, 15, 16], [7, 8, 9, 10, 15], [11, 12, 13, 15], [14, 15, 16, 15]]
+    )
+    completion_ids, _ = _right_padded([[20, 21, 22], [23, 24], [25, 26, 27], [28]])
+    completion_mask = torch.tensor([[1, 1, 1], [1, 1, 0], [1, 1, 1], [1, 0, 0]], dtype=torch.long)
+    forced_zero = torch.tensor([[0, 0, 1], [0, 0, 0], [0, 0, 0], [0, 0, 0]], dtype=torch.bool)
+    corrected = torch.tensor([[1, 1, 1], [1, 1, 0], [1, 1, 1], [1, 0, 0]], dtype=torch.bool)
+    sampling_logps = torch.full((4, 3), -2.5, dtype=torch.float32)
+    unclamped_ref = torch.full((4, 3), -2.7, dtype=torch.float32)
+    neg_only = torch.tensor([False, False, False, True], dtype=torch.bool)
+    gates = torch.tensor([1.0, 0.5, 1.0, 0.0], dtype=torch.float32)
+    eff_mask = completion_mask.float() * (~forced_zero).float() * (~neg_only).float().unsqueeze(1)
+    round_elig = (eff_mask * (gates > 0).float().unsqueeze(1)).sum()
+    num_items = completion_mask.sum().float()
+
+    def _run(max_sub: int):
+        model = Qwen3ForCausalLM(Qwen3Config(**TINY_QWEN3_CONFIG, attn_implementation="eager")).train()
+        model.load_state_dict(init_state)
+        trainer, _ = _real_loss_gh_trainer(
+            model, chunked=True, batch_size=1, sdpg_beta_base=0.4 if opd_active else 0.0
+        )
+        trainer.gh_config = GroupHindsightConfig(
+            gh_enabled=opd_active,
+            gh_mode="dual",
+            gh_require_whitecircle_clean=False,
+            gh_max_subbatch_rows=max_sub,
+        )
+        trainer.loss_type = "dapo"
+        trainer.beta = 0.05
+        trainer._is_correction = True
+        trainer.use_vllm = True
+        trainer.vllm_importance_sampling_correction = True
+        trainer.vllm_importance_sampling_mode = 'token_truncate'
+        trainer.vllm_importance_sampling_cap = 3.0
+        trainer.vllm_importance_sampling_clip_max = 3.0
+        trainer._skips_logprob_pass = True
+        trainer._loss_forward_metrics = WorldMetrics()
+        trainer._loss_forward_seam = None
+        trainer._subbatch_uses_loss_forward_seam = False
+        trainer._armed_row_spans = None
+        trainer._routing_injector = None
+        trainer._score_centering_top_k = None
+        trainer._phase_timing = None
+        trainer.async_config = AsyncRolloutConfig()
+        trainer.use_liger_kernel = False
+        trainer.args.steps_per_generation = 1
+        trainer.current_gradient_accumulation_steps = 1
+        trainer.loss_is_scaled_for_ga = True
+        trainer.accelerator.backward = lambda loss, **kw: loss.backward()
+        trainer.accelerator.num_processes = 1
+
+        batch = {
+            "prompt_ids": prompt_ids.clone(),
+            "prompt_mask": prompt_mask.clone(),
+            "completion_ids": completion_ids.clone(),
+            "completion_mask": completion_mask.clone(),
+            "advantages": torch.tensor([1.0, -0.5, 0.25, -0.25], dtype=torch.float32),
+            "num_items_in_batch": num_items.clone(),
+            IS_SAMPLING_LOGPS_KEY: sampling_logps.clone(),
+            IS_CORRECTED_MASK_KEY: corrected.clone(),
+            IS_FORCED_ZERO_KEY: forced_zero.clone(),
+            UNCLAMPED_REF_LOGPS_KEY: unclamped_ref.clone(),
+            NEGATIVE_ONLY_ROWS_KEY: neg_only.clone(),
+            TEACHER_PROMPT_IDS_KEY: teacher_ids.clone(),
+            TEACHER_PROMPT_MASK_KEY: teacher_mask.clone(),
+            HINDSIGHT_GATE_KEY: gates.clone(),
+            HINDSIGHT_REAL_ROW_KEY: torch.ones(4, dtype=torch.bool),
+            HINDSIGHT_ROUND_ELIGIBLE_KEY: round_elig.clone(),
+        }
+        loss = trainer.compute_loss(model, batch)
+        assert trainer._skips_logprob_pass is True
+        assert trainer._loss_forward_seam is None
+        loss.backward()
+        trainer._flush_loss_forward_metrics()
+        grads = {n: p.grad.detach().clone() for n, p in model.named_parameters() if p.grad is not None}
+        flushed = {k: list(v) for k, v in trainer._metrics["train"].items()}
+        return float(loss.detach().item()), grads, flushed
+
+    loss_full, grads_full, metrics_full = _run(max_sub=0)
+    loss_sub, grads_sub, metrics_sub = _run(max_sub=1)
+
+    assert loss_sub == pytest.approx(loss_full, rel=1e-4, abs=1e-5)
+    for name in grads_full:
+        assert torch.allclose(grads_sub[name], grads_full[name], atol=1e-5, rtol=1e-4), f"grad mismatch {name}"
+    for key in (
+        "logps/advantage_cov",
+        "sampling/logratio_mean",
+        "sampling/is_ratio_mean",
+        "sampling/is_ess_frac",
+        "kl_clamp_frac",
+    ):
+        assert metrics_sub[key][-1] == pytest.approx(metrics_full[key][-1], rel=1e-4, abs=1e-5), f"metric mismatch {key}"
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

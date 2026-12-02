@@ -11,9 +11,12 @@ Usage:
 """
 
 import asyncio
+import hashlib
 import logging
+import os
 import secrets
 from collections.abc import Sequence
+from pathlib import Path
 
 import torch
 from trl import GRPOConfig
@@ -50,6 +53,7 @@ from halo.entrypoints.script import (
     verify_backend_on_rank0,
     with_distributed_teardown,
 )
+from halo.env import env_str
 from halo.environments.episodes.episode_keys import ANSWER_KEY
 from halo.environments.episodes.reasoning_effort import (
     bind_episode_effort,
@@ -258,7 +262,14 @@ def rollout_start_log(
     else:
         servers = [f"rollout_server: {async_config.rollout_server_url}"]
     return [
-        *(f"{key}: {value}" for key, value in env_settings.items()),
+        *(
+            f"{key}: sha256:{hashlib.sha256(str(value).encode()).hexdigest()[:12]}"
+            if key == "grader_salt" and value
+            else f"{key}: {value}"
+            for key, value in env_settings.items()
+        ),
+        f"max_train_row_tokens: {async_config.max_train_row_tokens}",
+        f"gh_max_subbatch_rows: {gh_config.gh_max_subbatch_rows}",
         f"rollout_backend: {async_config.rollout_backend}",
         f"rollout_actor_budget: {async_config.rollout_actor_budget}",
         f"max_concurrent: {async_config.max_concurrent_rollouts or 'auto'}",
@@ -378,6 +389,27 @@ def main():
         )
     reject_unsupported_score_centering(async_config)
 
+    if env_config.environment_type == "ml_scientist":
+        kwargs_dict = dict(env_config.environment_kwargs or {})
+        salt = kwargs_dict.get("grader_salt") or env_str("HALO_ML_GRADER_SALT")
+        salt_file = kwargs_dict.get("grader_salt_file")
+        if not salt and salt_file:
+            sf_path = Path(salt_file)
+            if sf_path.is_file():
+                salt = sf_path.read_text(encoding="utf-8").strip() or None
+            else:
+                sf_path.parent.mkdir(parents=True, exist_ok=True)
+                salt = secrets.token_hex(16)
+                try:
+                    fd = os.open(str(sf_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                        fh.write(salt + "\n")
+                except FileExistsError:
+                    salt = sf_path.read_text(encoding="utf-8").strip()
+        if salt:
+            kwargs_dict["grader_salt"] = str(salt)
+            env_config.environment_kwargs = kwargs_dict
+
     env_settings = env_config.to_env_config()
     probe_env = build_environment(env_config.environment_type, env_settings)
     if not async_config.rollout_thinking:
@@ -408,7 +440,8 @@ def main():
             kwargs_dict["grader_salt"] = shared_salt
             env_config.environment_kwargs = kwargs_dict
             env_settings = env_config.to_env_config()
-            logger.info("Assigned shared per-run ml_scientist grader_salt across all rollout actors.")
+        digest = hashlib.sha256(str(kwargs_dict["grader_salt"]).encode()).hexdigest()[:12]
+        logger.info("Resolved shared ml_scientist grader_salt (sha256:%s) across probe & rollout actors.", digest)
 
     checkpoint_config, _ = probe_checkpoint(
         model_config.model_name_or_path,
