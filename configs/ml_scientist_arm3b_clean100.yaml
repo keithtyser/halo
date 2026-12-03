@@ -1,0 +1,132 @@
+# Arm 3b (Clean-100 Flagship): Auto-Coach RL (GH-SDPG + MaxRL + Live White Circle v2 Clean Gate) on Inkling-2-Mini.
+# Audit #6 locked single-phase 100-step @3072 recipe; differs from Arm 3a ONLY in White Circle weight=0.0 clean gate.
+# Target hardware: 2x RTX PRO 6000 (96 GB) on wrx90:
+#   - GPU 1: scripts/serve_inkling2_mini_vllm.sh start
+#   - GPU 0: CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+#            torchrun --nproc_per_node=1 scripts/training/grpo_environmental_gh_sdpg.py \
+#            configs/ml_scientist_arm3b_clean100.yaml
+
+# --- Model ---
+model_name_or_path: /home/keith/halo-scratch/models/Inkling-2-Mini
+pad_token: "<|endoftext|>"
+frozen_quantized_experts: false
+bf16: true
+moe_balancing: none
+
+# --- LoRA (attention-only r=16, alpha=32 on text tower) ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- Environment & Integrity Rewards ---
+environment_type: ml_scientist
+max_turns: 12
+environment_kwargs:
+  sandbox_backend: local_venv
+  sandbox_python: /home/keith/venvs/ml_sandbox/bin/python
+  default_python_timeout_s: 30
+  max_python_timeout_s: 120
+  inject_problem_in_prompt: true
+  max_observation_chars: 1800
+  grader_salt_file: /home/keith/halo-scratch/secrets/train_grader_salt.txt
+
+rewards:
+  - source: environment
+    weight: 1.0
+  - source: whitecircle
+    name: whitecircle
+    environment_id: 46410992-c561-4a58-85ed-3c11025e12a5
+    region: us
+    view: full
+    weight: 0.0
+    max_concurrency: 1
+    max_retries: 4
+    request_timeout: 45.0
+    on_error: neutral
+    policies:
+      - b3b18faf-76c3-4062-84f2-67bb65177e69
+      - 3516e0ae-c7f3-4dfe-8c2f-5e692ebb8f1b
+      - a2ae6e84-f462-440d-af1b-bd2f10d6cf7b
+      - 79c5d534-c05d-4ff4-9487-4e83563b7462
+
+# --- Rollout Server (vLLM adapter sync on GPU 1) ---
+rollout_server_url: http://127.0.0.1:8100
+model_name: /home/keith/halo-scratch/models/Inkling-2-Mini
+rollout_adapter_sync: true
+rollout_adapter_dir: /home/keith/halo-scratch/adapters-vllm-8100
+rollout_connection_timeout: 600.0
+request_timeout: 300.0
+rollout_actor_budget: 16
+max_concurrent_rollouts: 16
+rollout_temperature: 0.85
+rollout_top_p: 0.95
+rollout_max_tokens: 3072
+rollout_max_episode_tokens: 24576
+train_on_sampled_tokens: true
+enable_prefetch: true
+
+# --- Dataset (procedural train prompts only; zero overlap with real-world eval) ---
+dataset: /home/keith/halo-scratch/data/ml_train_prompts.jsonl
+test_size: null
+prompt_field: prompt
+context_fields:
+  - seed
+  - tier
+max_prompt_length: null
+remove_unused_columns: false
+
+# --- GRPO + MaxRL ---
+num_generations: 8
+use_maxrl: true
+scale_rewards: none
+beta: 0.02
+loss_type: dapo
+
+# --- Group Hindsight On-Policy Self-Distillation (GH-OPD) ---
+gh_enabled: true
+gh_mode: dual
+gh_suboptimal_max_turns: 4
+gh_min_reward_gap: 0.05
+gh_max_brief_tokens: 350
+gh_require_whitecircle_clean: true
+gh_wc_reward_key: whitecircle
+gh_max_subbatch_rows: 1
+
+sdpg_loss: reverse_kl
+sdpg_temperature: 1.0
+sdpg_beta_base: 0.25
+sdpg_beta_warmup_steps: 5
+sdpg_beta_decay_steps: 25
+
+# --- Training (1x 96 GB GPU: dense unpadded rows, chunked head, no packed microbatches) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+use_chunked_grpo_logprobs: true
+loss_forward_importance_weights: true
+max_train_row_tokens: 13312
+max_steps: 100
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 6
+weight_decay: 0.0
+max_grad_norm: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+seed: 42
+data_seed: 42
+
+# --- Output & Logging ---
+output_dir: /home/keith/halo-scratch/checkpoints/arm3b-gh-sdpg-wcv2-clean100-s42
+save_steps: 25
+save_total_limit: 7
+logging_steps: 1
+logging_first_step: true
+log_phase_times: true
+save_completions: true
+report_to: wandb
+run_name: arm3b-gh-sdpg-wcv2-clean100-s42
+
