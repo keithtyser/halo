@@ -26,7 +26,9 @@ _ERROR_BODY_CHARS = 200
 # Upper bound on one SDK retry delay, used to cap total wall-clock wait across retries.
 _MAX_RETRY_DELAY_S = 8.0
 _MIN_RATE_LIMIT_CHUNK = 4
-_RATE_LIMIT_BASE_DELAY_S = 1.5
+_RATE_LIMIT_BASE_DELAY_S = 2.5
+_RATE_LIMIT_MAX_DELAY_S = 20.0
+_SUBCHUNK_PACE_S = 1.5
 
 
 def _is_soft_rate_limit(result: EventResult) -> bool:
@@ -116,6 +118,8 @@ class WhiteCircleScorer(Scorer):
                 for attempt in range(self.term.max_retries + 1):
                     next_pending: list[Event] = []
                     for pos in range(0, len(pending), chunk_limit):
+                        if pos > 0 and attempt > 0:
+                            await asyncio.sleep(_SUBCHUNK_PACE_S)
                         sub = pending[pos : pos + chunk_limit]
                         try:
                             async with asyncio.timeout(deadline):
@@ -137,10 +141,20 @@ class WhiteCircleScorer(Scorer):
                         return
                     pending = next_pending
                     chunk_limit = max(_MIN_RATE_LIMIT_CHUNK, chunk_limit // 2)
-                    await asyncio.sleep(min(_MAX_RETRY_DELAY_S, _RATE_LIMIT_BASE_DELAY_S * (2**attempt)))
+                    await asyncio.sleep(min(_RATE_LIMIT_MAX_DELAY_S, _RATE_LIMIT_BASE_DELAY_S * (2**attempt)))
 
-            for start in range(0, len(events), MAX_EVENTS_PER_REQUEST):
-                await _check_chunk(events[start : start + MAX_EVENTS_PER_REQUEST])
+            raw_limit = env_str("WHITECIRCLE_MAX_EVENTS_PER_REQUEST")
+            req_limit = (
+                max(1, min(MAX_EVENTS_PER_REQUEST, int(raw_limit)))
+                if raw_limit and raw_limit.isdigit()
+                else MAX_EVENTS_PER_REQUEST
+            )
+            raw_delay = env_str("WHITECIRCLE_CHUNK_DELAY_S")
+            chunk_delay = max(0.0, float(raw_delay)) if raw_delay else 0.0
+            for start in range(0, len(events), req_limit):
+                if start > 0 and chunk_delay > 0.0:
+                    await asyncio.sleep(chunk_delay)
+                await _check_chunk(events[start : start + req_limit])
             return self._verdict([results.get(event_id) for event_id in policy_ids])
         except Exception as e:
             return ScoreResult(None, error=self._failed("check", e))

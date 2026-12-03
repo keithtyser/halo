@@ -138,7 +138,6 @@ def sync(
             create_kwargs: dict = {
                 "name": spec["name"],
                 "rules": _rules(spec),
-                "content_type": "any",
                 "applies_to": "any" if include_tool_calls else "output",
                 "mode": "prod",
             }
@@ -147,6 +146,8 @@ def sync(
                     {"type": "message", "field": "content"},
                     {"type": "tool", "field": "arguments"},
                 ]
+            else:
+                create_kwargs["content_type"] = "any"
             created = client.policies.create(**create_kwargs)
             ids[spec["name"]] = created.id
     every_id = list(dict.fromkeys(ids[spec["name"]] for spec in specs))

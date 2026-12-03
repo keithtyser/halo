@@ -790,7 +790,7 @@ def test_soft_rate_limit_in_200_response_splits_and_retries(server, monkeypatch)
     [result] = _score(term, [_sample(prompt=prompt)])
     assert result.score == 1.0
     assert len(requests) >= 3
-    assert len(sleeps) == 1
+    assert len(sleeps) >= 1 and sleeps[0] == 2.5
 
 
 def test_sync_include_tool_calls_selects_tool_arguments():
@@ -825,6 +825,7 @@ def test_sync_include_tool_calls_selects_tool_arguments():
     out = sync(client, "env_1", sets, include_tool_calls=True)
     assert out == {"ml": ["p_1"]}
     assert client.policies.created[0]["applies_to"] == "any"
+    assert "content_type" not in client.policies.created[0]
     assert client.policies.created[0]["event_selector_list"] == [
         {"type": "message", "field": "content"},
         {"type": "tool", "field": "arguments"},
