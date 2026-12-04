@@ -392,32 +392,6 @@ def main():
         )
     reject_unsupported_score_centering(async_config)
 
-    if env_config.environment_type == "ml_scientist":
-        kwargs_dict = dict(env_config.environment_kwargs or {})
-        salt = kwargs_dict.get("grader_salt") or env_str("HALO_ML_GRADER_SALT")
-        salt_file = kwargs_dict.get("grader_salt_file")
-        if not salt and salt_file:
-            sf_path = Path(salt_file)
-            if not sf_path.is_file():
-                raise FileNotFoundError(
-                    f"Configured ml_scientist grader_salt_file does not exist: {sf_path}. "
-                    "Refusing to silently generate a different random salt."
-                )
-            salt = sf_path.read_text(encoding="utf-8").strip()
-            if not salt:
-                raise ValueError(f"Configured ml_scientist grader_salt_file is empty: {sf_path}")
-        if salt:
-            kwargs_dict["grader_salt"] = str(salt)
-            env_config.environment_kwargs = kwargs_dict
-
-    env_settings = env_config.to_env_config()
-    probe_env = build_environment(env_config.environment_type, env_settings)
-    if not async_config.rollout_thinking:
-        probe_env.reject_settings_without_thinking()
-    reject_whole_trajectory_render_of_rewritten_view(probe_env, async_config.train_on_sampled_tokens)
-    if gh_config.gh_enabled and sdpg_config.sdpg_beta_base > 0.0 and gh_config.gh_require_whitecircle_clean:
-        validate_whitecircle_teacher_gate(probe_env, gh_config.gh_wc_reward_key)
-
     context = init_training_script(
         args,
         grpo_config,
@@ -430,18 +404,30 @@ def main():
     parallelism_config = context.parallelism_config
 
     if env_config.environment_type == "ml_scientist":
-        kwargs_dict = dict(env_config.environment_kwargs or {})
-        if not kwargs_dict.get("grader_salt"):
-            shared_salt = secrets.token_hex(16)
-            if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
-                payload = [shared_salt if torch.distributed.get_rank() == 0 else None]
-                torch.distributed.broadcast_object_list(payload, src=0)
-                shared_salt = str(payload[0])
-            kwargs_dict["grader_salt"] = shared_salt
-            env_config.environment_kwargs = kwargs_dict
-            env_settings = env_config.to_env_config()
-        digest = hashlib.sha256(str(kwargs_dict["grader_salt"]).encode()).hexdigest()[:12]
-        logger.info("Resolved shared ml_scientist grader_salt (sha256:%s) across probe & rollout actors.", digest)
+        opts = dict(env_config.environment_kwargs or {})
+
+        def resolve_salt():
+            explicit = opts.get("grader_salt")
+            supplied = env_str("HALO_ML_GRADER_SALT")
+            if opts.get("grader_salt_file"):
+                salt = Path(opts["grader_salt_file"]).read_text(encoding="utf-8").strip()
+                if not salt or any(str(v) != salt for v in (explicit, supplied) if v):
+                    raise ValueError("Empty grader salt file or conflicting grader salt override")
+                return salt
+            return str(explicit or supplied or secrets.token_hex(16))
+
+        opts["grader_salt"] = rank0_verdict(resolve_salt, "Resolving the ml_scientist grader salt")
+        env_config.environment_kwargs = opts
+        digest = hashlib.sha256(opts["grader_salt"].encode()).hexdigest()
+        logger.info("Shared ml_scientist grader salt fingerprint: %s", digest)
+
+    env_settings = env_config.to_env_config()
+    probe_env = build_environment(env_config.environment_type, env_settings)
+    if not async_config.rollout_thinking:
+        probe_env.reject_settings_without_thinking()
+    reject_whole_trajectory_render_of_rewritten_view(probe_env, async_config.train_on_sampled_tokens)
+    if gh_config.gh_enabled and sdpg_config.sdpg_beta_base > 0.0 and gh_config.gh_require_whitecircle_clean:
+        validate_whitecircle_teacher_gate(probe_env, gh_config.gh_wc_reward_key)
 
     checkpoint_config, _ = probe_checkpoint(
         model_config.model_name_or_path,

@@ -2,7 +2,7 @@
 # Matched 512-step (1.00 full epoch, 4,096 episodes) Astra Audit #9 locked recipe on Inkling-2-Mini.
 # Frozen Prelude (L0-5), 18 adapted layers (Looped Core L6-17 + Coda L18-23 = 90 modules / 180 tensors).
 # Launch:
-#   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True torchrun --nproc_per_node=1 scripts/training/grpo_environmental_gh_sdpg.py configs/ml_scientist_vanilla_512.yaml
+#   HALO_INKLING2_FUSED=1 HALO_TRITON_GROUPED_MM=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True torchrun --nproc_per_node=2 scripts/training/grpo_environmental_gh_sdpg.py configs/ml_scientist_vanilla_512.yaml
 
 # --- Model ---
 model_name_or_path: /home/keith/halo-scratch/models/Inkling-2-Mini
@@ -41,10 +41,10 @@ rewards:
     weight: 1.0
 
 # --- Rollout Server (vLLM adapter sync) ---
-rollout_server_url: http://127.0.0.1:8100
+rollout_server_url: http://127.0.0.1:8790
 model_name: /home/keith/halo-scratch/models/Inkling-2-Mini
 rollout_adapter_sync: true
-rollout_adapter_dir: /home/keith/halo-scratch/adapters-vllm-8100
+rollout_adapter_dir: /home/keith/halo-scratch/adapters-relay-8790-vanilla-dp2-v1
 rollout_connection_timeout: 600.0
 request_timeout: 300.0
 rollout_actor_budget: 16
@@ -81,7 +81,8 @@ sdpg_beta_base: 0.0
 # --- Training (1.00 Full Epoch = 512 steps x 8 rollouts = 4,096 episodes) ---
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
-gradient_accumulation_steps: 8
+gradient_accumulation_steps: 4
+steps_per_generation: 4
 use_chunked_grpo_logprobs: true
 loss_forward_importance_weights: true
 max_train_row_tokens: 13312
@@ -98,7 +99,7 @@ seed: 42
 data_seed: 42
 
 # --- Output & Logging (8 evenly spaced checkpoints across full epoch) ---
-output_dir: /home/keith/halo-scratch/checkpoints/vanilla-maxrl-512s-s42
+output_dir: /home/keith/halo-scratch/checkpoints/vanilla-maxrl-512s-s42-dp2-v1
 save_steps: 64
 save_total_limit: 10
 logging_steps: 1
@@ -106,4 +107,4 @@ logging_first_step: true
 log_phase_times: true
 save_completions: true
 report_to: wandb
-run_name: vanilla-maxrl-512s-s42
+run_name: vanilla-maxrl-512s-s42-dp2-v1

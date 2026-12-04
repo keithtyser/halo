@@ -52,6 +52,13 @@ from halo.trainers.metrics.world_metrics import world_sums
 
 logger = logging.getLogger(__name__)
 
+def _split_group_values(owner, values: torch.Tensor, mode: str):
+    if mode != "train" or not getattr(owner, "_split_train_group", False):
+        return values, slice(None)
+    start = owner.accelerator.process_index * len(values)
+    return gather(values.contiguous()), slice(start, start + len(values))
+
+
 # Int64 ``[rows]`` of the round rows whose routing the trainer holds ragged on the host (``-1``: none), riding the
 # batch dict row-aligned so TRL's shuffle and slicing carry the routing with its rows.
 ROUTING_ROWS_KEY = "routing_rows"
@@ -519,6 +526,12 @@ class StepBatchMixin:
         logps = torch.cat(scored)
         return logps if order is None else logps[torch.argsort(order)]
 
+    def _group_values(self, values: torch.Tensor, mode: str):
+        if mode != "train" or not getattr(self, "_split_train_group", False):
+            return values, slice(None)
+        start = self.accelerator.process_index * len(values)
+        return gather(values.contiguous()), slice(start, start + len(values))
+
     def _step_advantages(
         self, rewards: torch.Tensor, rows: TrajectoryRowMap, num_padding: int, num_generations: int, mode: str
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -528,17 +541,23 @@ class StepBatchMixin:
             rollout_valid_mask(rows.rollout_results, rewards.device).to(torch.int8), (0, num_padding), value=-1
         )
         valid = episode_state == 1
+        group_rewards, mine = _split_group_values(self, rewards, mode)
+        group_valid, _ = _split_group_values(self, valid, mode)
         maxrl = self.async_config.use_maxrl
         traj_advantages = group_relative_advantages(
-            rewards,
+            group_rewards,
             num_generations,
             self.args.scale_rewards,
-            valid_mask=valid,
+            valid_mask=group_valid,
+            already_gathered=getattr(self, "_split_train_group", False) and mode == "train",
             std_floor=self.async_config.scale_rewards_std_floor,
             normalizer="mean" if maxrl else "std",
         )
+        traj_advantages = traj_advantages[mine]
         if maxrl and mode == "train":
-            zero_mean = maxrl_zero_mean_groups(rewards, num_generations, valid_mask=valid)
+            zero_mean = maxrl_zero_mean_groups(group_rewards, num_generations, valid_mask=group_valid)
+            if getattr(self, "_split_train_group", False) and not is_global_main_process():
+                zero_mean = zero_mean[:0]
             self._world_metrics.fraction(MAXRL_ZERO_MEAN_GROUP_FRAC_KEY, zero_mean.sum(), zero_mean.numel())
         return episode_state, traj_advantages, rows.to_rows(traj_advantages)
 
@@ -599,7 +618,9 @@ class StepBatchMixin:
                 # Judged on the environment's reward: the trainer's reasoning terms are length regularizers,
                 # and a group tied on everything else would train on its members' reasoning lengths alone.
                 env_rewards = torch.tensor([r.total_reward for r in rows.rollout_results], device=device)
-                degenerate = degenerate_group_mask(env_rewards, num_generations, valid_mask=valid_mask)
+                env_rewards, mine = _split_group_values(self, env_rewards, mode)
+                group_valid, _ = _split_group_values(self, valid_mask, mode)
+                degenerate = degenerate_group_mask(env_rewards, num_generations, valid_mask=group_valid)[mine]
                 drop_traj |= degenerate
                 world.fraction(DEGENERATE_GROUP_FRAC_KEY, degenerate.sum(), degenerate.numel())
             if self.args.mask_truncated_completions:
@@ -768,6 +789,10 @@ class StepBatchMixin:
         """An episode outside the baseline or without a verdict does not vote."""
         world = self._world_metrics
         solved = [solve_verdict(r.metrics) if r.counts_toward_baseline else None for r in rollout_results]
+        if mode == "train" and getattr(self, "_split_train_group", False):
+            votes = torch.tensor([int(v) if v is not None else -1 for v in solved], device=advantages.device)
+            votes, _ = _split_group_values(self, votes, mode)
+            solved = [None if v < 0 else bool(v) for v in votes.tolist()] if is_global_main_process() else []
         groups, all_pass, all_fail, any_pass = group_solve_counts(solved, num_generations)
         if groups:
             world.fraction("outcome/all_pass_group_frac", all_pass, groups)

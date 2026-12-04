@@ -42,10 +42,8 @@ def _triton_grouped_mm_enabled(device: torch.device) -> bool:
     override = os.environ.get("HALO_TRITON_GROUPED_MM")
     if override is not None:
         return override.strip().lower() not in ("0", "false", "no", "off", "")
-    major, _ = _device_sm_info(device.index if device.index is not None else torch.cuda.current_device())
-    # PyTorch GroupMM.cu has native CUTLASS kernels on SM90 (Hopper) and SM100/103 (datacenter Blackwell),
-    # but falls back to a serial per-expert DtoH-sync loop on SM120+ (RTX PRO 6000 / GeForce Blackwell).
-    return major >= 12
+    # The full-model backward has not qualified the SM120 kernel for the matched arms.
+    return False
 
 
 if _HAS_TRITON:

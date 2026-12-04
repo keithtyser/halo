@@ -114,6 +114,7 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         "pipeline freezes its boundary activation shape on the first step"
     )
     # Declared so a trainer built without __init__ still reads a value on the tokenize and arm paths.
+    _split_train_group = False
     _rollout_backend: str | None = None
     _rollout_routing_replay = False
     _replay_row_spans = False
@@ -148,9 +149,25 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         self._batch_errors = BatchBuildFence()
         # Fail at construction, not mid-training: the tokenize-time overflow check needs a real limit.
         self._context_limit()
-        reject_straddling_train_groups(
-            self.args.per_device_train_batch_size, self.args.steps_per_generation, self.num_generations
+        local = self.args.per_device_train_batch_size * self.args.steps_per_generation
+        self._split_train_group = (
+            local % self.num_generations != 0
+            and self.accelerator.num_processes == self.parallelism_config.data_parallel_size == 2
+            and not self._dataset_presharded
+            and local * 2 == self.num_generations
+            and self.num_iterations == 1
+            and self.args.gradient_accumulation_steps == self.args.steps_per_generation
+            and not self._group_random_effort
+            and not self._reasoning_price_on and self.async_config.reasoning_floor == 0
+            and not getattr(self, "_opd_active", False)
+            and self._environment_spec == "ml_scientist"
         )
+        if not self._split_train_group:
+            reject_straddling_train_groups(
+                self.args.per_device_train_batch_size, self.args.steps_per_generation, self.num_generations
+            )
+        elif self.async_config.prefetch_active() and self.async_config.prefetch_depth != 1:
+            raise ValueError("Split-group prefetch requires depth 1")
         reject_straddling_eval_groups(self.args, self.async_config, self.num_generations_eval)
         # The rollout context IS the row minus ``prompt``: pruning would drop ``answer`` and the context fields.
         keep_all_dataset_columns(
@@ -263,6 +280,22 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         episodes = self.eval_split_rows(len(inputs))
         # One rollout per row: TRL's RepeatSampler already expanded each prompt num_generations times.
         expanded_prompts, expanded_contexts = self._extract_prompts_and_contexts(inputs[:episodes])
+        next_round = None
+        if self._split_train_group and mode == "train" and self._prefetch_enabled:
+            if not hasattr(self, "_split_order"):
+                self._split_order = list(dict.fromkeys(self._get_train_sampler(self.train_dataset)))
+            i = self.state.global_step
+            if self.args.max_steps > len(self._split_order) or not 0 <= i < len(self._split_order):
+                self._batch_errors.record("Split-group lookahead requires a single sampler epoch")
+            else:
+                def planned(step):
+                    row = self.train_dataset[self._split_order[step]]
+                    return self._extract_prompts_and_contexts([row] * episodes)
+                current = (expanded_prompts, expanded_contexts)
+                if current != planned(i) or (self._prefetch_pending and self._prefetch_pending[0] != current):
+                    self._batch_errors.record("Sampler or prefetched task does not match this step")
+                if i + 1 < self.args.max_steps:
+                    next_round = planned(i + 1)
         # Before the rollout: an unusable prompt would cost a full round and fail first inside a Ray actor.
         self._batch_errors.reject()
 
@@ -274,7 +307,10 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         with profiling_context(self, "rollout_acquire"), self._phase_timers.span(Phase.ROLLOUT, "host"):
             rollout_results = None
             if prefetches:
+                had_pending = bool(self._prefetch_pending)
                 rollout_results = self._acquire_prefetched_round()
+                if self._split_train_group and had_pending and rollout_results is None:
+                    self._batch_errors.record("Failed prefetched group; cannot mix behavior policies")
 
             # A wedged prefetch is fenced before the synchronous fallback: peers that hit are already
             # waiting here, and a full fallback round can outlast DIST_NCCL_TIMEOUT_MINUTES.
@@ -287,11 +323,22 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         # Popped prefetch_depth steps later, that many steps stale (the IS ratio corrects it); a cold round
         # rolls out twice.
         if prefetches:
-            self._submit_for_prefetch(expanded_prompts, expanded_contexts)
+            if not self._split_train_group:
+                self._submit_for_prefetch(expanded_prompts, expanded_contexts)
+            elif next_round is not None:
+                self._submit_for_prefetch(*next_round)
+                self._batch_errors.reject()
 
         # Every TP/ETP group rank tokenizes the leader's rollouts (a follower passes ``None``), or the in-forward
         # collectives deadlock.
         rollout_results = self._broadcast_object_from_tp_leader(rollout_results)
+        if self._split_train_group and mode == "train" and self._prefetch_enabled:
+            for slot, result in enumerate(rollout_results):
+                if result.trajectory is not None:
+                    result.trajectory.info.update(
+                        study_step=self.state.global_step, data_row=self._split_order[self.state.global_step],
+                        sibling_slot=self.accelerator.process_index * episodes + slot,
+                    )
         if self._tool_call_watch is not None and self._tool_call_watch.armed:
             self._tool_call_watch.observe(rollout_results)
         # Counted once: the reasoning terms price these and the rollout metrics slice them.

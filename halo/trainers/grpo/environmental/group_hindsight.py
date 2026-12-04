@@ -30,7 +30,8 @@ from halo.log import warn_once
 from halo.model_loading.dtype import resolve_training_dtype
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 from halo.rewards.terms import View, WhiteCircleTerm
-from halo.runtime.consensus import rank_consensus
+from halo.runtime.collectives import combine_across_ranks
+from halo.runtime.consensus import rank_consensus, reject_across_ranks
 from halo.trainers.distillation.divergences import (
     projected_divergence,
     require_divergence,
@@ -725,6 +726,26 @@ class GroupHindsightEnvironmentalGRPOTrainer(
     def _validate_group_task_identity(self, rollout_results: list[RolloutResult], mode: str) -> None:
         """Fail fast before advantage computation if any rollout group mixes task IDs (applies to ALL arms)."""
         num_generations = (self.num_generations if mode == "train" else self.num_generations_eval) or 1
+        if mode == "train" and getattr(self, "_split_train_group", False):
+            local = [(r.error, r.counts_toward_baseline,
+                      r.trajectory.info.get("ml_task_id") if r.trajectory else None,
+                      r.trajectory.info.get("behavior_model") if r.trajectory else None)
+                     for r in rollout_results]
+            def check(parts):
+                if any(len(part) != num_generations // 2 for part in parts):
+                    raise ValueError("Incomplete DP rollout group")
+                items = [item for part in parts for item in part]
+                if any(error for error, _, _, _ in items):
+                    raise ValueError("Rollout infrastructure failed; discard this round")
+                models = {model for _, valid, _, model in items if valid}
+                if None in models or len(models) > 1:
+                    raise ValueError("DP siblings used different or unrecorded behavior models")
+                ids = {tid for _, valid, tid, _ in items if valid}
+                if None in ids or len(ids) > 1:
+                    raise ValueError("A valid DP sibling has a missing or different ml_task_id")
+                return True
+            combine_across_ranks(local, check, what="split rollout task identity")
+            return
         num_episodes = len(rollout_results)
         local_err: str | None = None
         for start in range(0, num_episodes, num_generations):
@@ -753,8 +774,7 @@ class GroupHindsightEnvironmentalGRPOTrainer(
                     f"baseline-eligible rollout(s) missing ml_task_id alongside {sorted(seen_ids)}."
                 )
                 break
-        if local_err is not None:
-            raise RuntimeError(local_err)
+        reject_across_ranks(local_err, "rollout task identity")
 
     def _build_training_tensors(
         self,

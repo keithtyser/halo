@@ -78,6 +78,11 @@ class RolloutMetricsMixin:
         self._logs["completion"].extend(self._render_trajectory_for_log(r.trajectory) for r in rollout_results)
         self._logs["rewards"]["environment_reward"].extend(rewards.tolist())
         self._logs["advantages"].extend(advantages.tolist())
+        if getattr(self, "_split_train_group", False) and mode == "train":
+            for key in ("study_step", "data_row", "sibling_slot", "ml_task_id", "behavior_model"):
+                self._logs["extra"][key].extend(
+                    r.trajectory.info.get(key) if r.trajectory is not None else None for r in rollout_results
+                )
         self._logs["extra"][REWARD_COMPONENTS_KEY].extend(
             _episode_info_json(r.trajectory, REWARD_COMPONENTS_KEY) for r in rollout_results
         )

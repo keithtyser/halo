@@ -125,6 +125,7 @@ class AsyncRolloutMixin:
         # The (prompts, contexts) of each submitted, unconsumed round, oldest first; trainer thread only.
         self._prefetch_pending: deque[tuple[list[str], list[dict | None]]] = deque()
         self._resumed_prefetch_rounds: list[tuple[list[str], list[dict | None]]] = []
+        self._prefetch_leases = deque()
         self._prefetch_input_skips = 0
         # The step the sync path was last entered at, not the step the engines hold.
         self._last_sync_attempt_step = -1
@@ -414,12 +415,12 @@ class AsyncRolloutMixin:
         try:
             while not stop.is_set():
                 try:
-                    prompts, contexts = await loop.run_in_executor(
+                    prompts, contexts, policy = await loop.run_in_executor(
                         None, partial(inputs.get, timeout=_PREFETCH_POLL_TIMEOUT_S)
                     )
                 except queue.Empty:
                     continue
-                previous = loop.create_task(self._collect_prefetch_round(prompts, contexts, previous, stop, outputs))
+                previous = loop.create_task(self._collect_prefetch_round(prompts, contexts, previous, stop, outputs, policy))
                 collecting.add(previous)
                 previous.add_done_callback(collecting.discard)
         finally:
@@ -434,13 +435,17 @@ class AsyncRolloutMixin:
         previous: asyncio.Task | None,
         stop: threading.Event,
         outputs: queue.Queue,
+        policy=None,
     ) -> None:
         """Deliver once ``previous`` has delivered, since the trainer pairs each output with its oldest pending round.
         Every round yields exactly one output, its rollouts or a ``(prompt_count, None)`` failure marker."""
         results = None
         start_time = time.time()
         try:
-            results = await self._rollout_manager.collect_rollouts(prompts, contexts)
+            if policy is None:
+                results = await self._rollout_manager.collect_rollouts(prompts, contexts)
+            else:
+                results = await self._rollout_manager.collect_rollouts(prompts, contexts, policy=policy)
         except asyncio.CancelledError:
             if stop.is_set():
                 raise
@@ -492,6 +497,7 @@ class AsyncRolloutMixin:
             self._prefetch_misses += 1
             return None
         self._prefetch_pending.popleft()
+        self._prefetch_leases.popleft().close()
         if results is None:
             self._prefetch_misses += 1
             return None
@@ -513,6 +519,7 @@ class AsyncRolloutMixin:
             )
             return None
         self._prefetch_pending.popleft()
+        self._prefetch_leases.popleft().close()
         if results is not None:
             logger.info(f"Prefetch miss: waited for {len(results)} in-flight rollouts")
         return results
@@ -527,9 +534,16 @@ class AsyncRolloutMixin:
         contexts: list[dict | None],
     ):
         """A skipped round is warned, since its prompts then never train."""
+        lease = contextlib.ExitStack()
+        policy = None
+        if getattr(self, "_split_train_group", False):
+            policy = lease.enter_context(self._rollout_manager._episode_config())
         try:
-            self._prefetch_input_queue.put((prompts, contexts), timeout=_PREFETCH_SUBMIT_TIMEOUT_S)
+            self._prefetch_input_queue.put((prompts, contexts, policy), timeout=_PREFETCH_SUBMIT_TIMEOUT_S)
         except queue.Full:
+            lease.close()
+            if getattr(self, "_split_train_group", False):
+                self._batch_errors.record("Failed to submit the next policy-pinned round")
             self._prefetch_input_skips += 1
             logger.warning(
                 f"Prefetch input queue full after {_PREFETCH_SUBMIT_TIMEOUT_S:.0f}s; skipped prefetch of "
@@ -537,6 +551,7 @@ class AsyncRolloutMixin:
                 f"(total skipped submissions: {self._prefetch_input_skips})"
             )
             return
+        self._prefetch_leases.append(lease)
         self._prefetch_pending.append((prompts, contexts))
 
     def prefetch_metrics(self) -> dict[str, float]:
@@ -707,6 +722,8 @@ class AsyncRolloutMixin:
         # Drained submissions can no longer produce output items, and delivered ones belong to rounds no
         # later step consumes (a second train() would pop them against its own pending rounds).
         self._prefetch_pending.clear()
+        while self._prefetch_leases:
+            self._prefetch_leases.popleft().close()
         self._reset_prefetch_queues()
 
         total = self._prefetch_hits + self._prefetch_misses

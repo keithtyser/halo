@@ -587,6 +587,8 @@ class RolloutManager:
         self,
         prompts: list[str],
         contexts: list[dict[str, Any]] | None = None,
+        *,
+        policy: tuple[RolloutConfig, str | None] | None = None,
     ) -> list[RolloutResult]:
         if not self._started:
             await self.start()
@@ -600,8 +602,12 @@ class RolloutManager:
         async def _run(idx: int, prompt: str, ctx: dict | None):
             async with sem:
                 try:
-                    with self._episode_config() as (config, adapter):
-                        results[idx] = await self._play_leased(prompt, ctx, config, adapter)
+                    scope = self._episode_config() if policy is None else contextlib.nullcontext(policy)
+                    with scope as (config, adapter):
+                        result = await self._play_leased(prompt, ctx, config, adapter)
+                        if result.trajectory is not None:
+                            result.trajectory.info["behavior_model"] = config.model_name
+                        results[idx] = result
                 except Exception as e:
                     self._log_failure(idx, e)
                     errors[idx] = e
