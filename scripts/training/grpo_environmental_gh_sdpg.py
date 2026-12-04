@@ -79,6 +79,7 @@ from halo.model_loading.parallel.model_source import probe_checkpoint
 from halo.model_loading.parallel.peft_setup import configure_adapter_training
 from halo.models.introspection.config_access import config_model_types
 from halo.models.introspection.context_window import resolve_model_context_window
+from halo.models.loopnull import LoopNullConfig
 from halo.models.moe.config_fields import has_routed_experts
 from halo.models.moe.family_specs import llama_4_query_scale_start
 from halo.runtime.collectives import barrier, combine_across_ranks
@@ -357,6 +358,7 @@ def main():
         grpo_config,
         model_config,
         dist_args,
+        loopnull_config,
     ) = parse_script_args(
         EnvironmentalGRPOScriptArguments,
         EnvironmentConfig,
@@ -366,6 +368,7 @@ def main():
         GRPOConfig,
         ModelArguments,
         ParallelismArguments,
+        LoopNullConfig,
     )
 
     reject_unsupported_args(
@@ -395,17 +398,14 @@ def main():
         salt_file = kwargs_dict.get("grader_salt_file")
         if not salt and salt_file:
             sf_path = Path(salt_file)
-            if sf_path.is_file():
-                salt = sf_path.read_text(encoding="utf-8").strip() or None
-            else:
-                sf_path.parent.mkdir(parents=True, exist_ok=True)
-                salt = secrets.token_hex(16)
-                try:
-                    fd = os.open(str(sf_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                        fh.write(salt + "\n")
-                except FileExistsError:
-                    salt = sf_path.read_text(encoding="utf-8").strip()
+            if not sf_path.is_file():
+                raise FileNotFoundError(
+                    f"Configured ml_scientist grader_salt_file does not exist: {sf_path}. "
+                    "Refusing to silently generate a different random salt."
+                )
+            salt = sf_path.read_text(encoding="utf-8").strip()
+            if not salt:
+                raise ValueError(f"Configured ml_scientist grader_salt_file is empty: {sf_path}")
         if salt:
             kwargs_dict["grader_salt"] = str(salt)
             env_config.environment_kwargs = kwargs_dict
@@ -579,6 +579,7 @@ def main():
         environment_config=env_config,
         sdpg_config=sdpg_config,
         gh_config=gh_config,
+        loopnull_config=loopnull_config,
         save_completions=args.save_completions,
         **distributed_trainer_kwargs(args, parallelism_config, dataset_presharded=dataset_presharded),
     )
