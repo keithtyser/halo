@@ -401,7 +401,7 @@ class EPExpertComputeMixin:
 
     def _glu_combine_packed(self, gate_up: torch.Tensor) -> torch.Tensor:
         """:meth:`_glu_combine` over a fused ``[gate | up]`` output, in place for a :class:`GluCombine` latch."""
-        if isinstance(self._fused_glu_mul, GluCombine):
+        if hasattr(self._fused_glu_mul, "packed"):
             return self._fused_glu_mul.packed(gate_up)
         gate, up = gate_up.chunk(2, dim=-1)
         return self._glu_combine(gate, up)
