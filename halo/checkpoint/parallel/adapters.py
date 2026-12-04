@@ -57,6 +57,12 @@ from halo.models.introspection.unwrapping import (
     unwrap_toolkit_wrappers,
 )
 from halo.models.moe.family_specs import inkling2_pre_524_adapter_reason
+from halo.models.loopnull import (
+    has_loopnull_subspace,
+    materialize_loopnull_peft_state,
+    remap_loopnull_restore_state,
+    save_loopnull_resume_sidecar,
+)
 from halo.runtime.consensus import DeferredRankFailure, agree_across_ranks, barrier_on_exit, reject_across_ranks
 from halo.runtime.dtensor import copy_full_tensor, gather_full_tensors
 from halo.runtime.filesystem import fs_aware_makedirs
@@ -77,11 +83,16 @@ def _saves_embedding_layers(peft_model: PeftModel) -> bool | str:
     return True if vocabulary_grown(peft_model) else "auto"
 
 
-def gather_adapter_state(peft_model: PeftModel, *, retain: bool = True) -> dict:
+def gather_adapter_state(
+    peft_model: PeftModel, *, retain: bool = True, return_loopnull_raw: bool = False
+) -> dict | tuple[dict, dict]:
     """COLLECTIVE: the PEFT adapter state, resolving only adapter-relevant params, since all of them would retain the
     frozen base on every rank; empty off ``retain``, which joins every gather and keeps nothing. Buffers ride along
     because a ``modules_to_save`` clone with a balancing buffer would otherwise KeyError PEFT's key lookup at the first
-    save. Only ``retain`` runs that lookup, so its failure is joined."""
+    save. Only ``retain`` runs that lookup, so its failure is joined.
+
+    When LoopNull subspace adapters are active, returns standard materialized [r, d_in] lora_A tensors for vLLM
+    adapter sync and deployable PEFT saves (plus raw [r, k] U tensors when ``return_loopnull_raw=True``)."""
     full_state = gather_full_tensors(
         (
             (name, t.data)
@@ -92,6 +103,7 @@ def gather_adapter_state(peft_model: PeftModel, *, retain: bool = True) -> dict:
     )
     guard = DeferredRankFailure("Building the PEFT adapter state")
     state = {}
+    raw_u = {}
     if retain:
         state = guard.run(
             partial(
@@ -101,8 +113,12 @@ def gather_adapter_state(peft_model: PeftModel, *, retain: bool = True) -> dict:
                 save_embedding_layers=_saves_embedding_layers(peft_model),
             )
         )
+        if state and has_loopnull_subspace(peft_model):
+            res = guard.run(partial(materialize_loopnull_peft_state, peft_model, state))
+            if res is not None:
+                state, raw_u = res
     guard.reject()
-    return state
+    return (state, raw_u) if return_loopnull_raw else state
 
 
 def _cp_normalized_config(peft_config):
@@ -159,9 +175,12 @@ def save_peft_adapters(ctx: CheckpointContext, output_dir: str) -> None:
     gathered = any(
         "lora_" in name and isinstance(param.data, DTensor) for name, param in peft_model.named_parameters()
     )
-    state, expert_state = None, {}
-    if mixed or gathered:
-        state = gather_adapter_state(peft_model, retain=ctx.is_save_rank)
+    loopnull_active = has_loopnull_subspace(peft_model)
+    state, expert_state, loopnull_raw_u = None, {}, {}
+    if mixed or gathered or loopnull_active:
+        state, loopnull_raw_u = gather_adapter_state(
+            peft_model, retain=ctx.is_save_rank, return_loopnull_raw=True
+        )
     elif is_cp_mode:
         # CP without DTensors (QLoRA+CP, which skips FSDP2) still needs the manual write for its changed key paths.
         state = get_peft_model_state_dict(peft_model, save_embedding_layers=_saves_embedding_layers(peft_model))
@@ -194,6 +213,8 @@ def save_peft_adapters(ctx: CheckpointContext, output_dir: str) -> None:
                 peft_config.save_pretrained(output_dir)
             if state is not None:
                 write_adapter_file(_adapter_file_state(ctx, {**state, **expert_state}), output_dir)
+            if loopnull_active and loopnull_raw_u:
+                save_loopnull_resume_sidecar(peft_model, output_dir, loopnull_raw_u)
             logger.info(f"Saved {saved}")
             write_training_provenance(ctx.model, output_dir)
             # The hand-written branches write no card, and PEFT rebuilds the tags from ``model_tags``, which only an
@@ -415,6 +436,13 @@ def restore_adapters(checkpoint: str, model, *, is_cp_mode: bool) -> str | None:
     if live_tensors is not None:
         attn_state = _with_tied_aliases(live_tensors, attn_state)
         live_tensors = _without_unsaved_grown_rows(peft_model, live_tensors, attn_state, checkpoint)
+        if has_loopnull_subspace(peft_model):
+            remap_err: str | None = None
+            try:
+                attn_state = remap_loopnull_restore_state(peft_model, attn_state, checkpoint)
+            except Exception as err:
+                remap_err = str(err)
+            reject_across_ranks(remap_err, f"LoopNull subspace resume from {checkpoint}", RuntimeError)
     # Joined before the expert load, whose own join precedes its first copy, so neither population writes until both
     # have matched on every rank.
     model_type = getattr(getattr(base_transformers_model(unwrapped), "config", None), "model_type", None)

@@ -97,6 +97,7 @@ from halo.model_loading.parallel.model_source import probe_checkpoint
 from halo.model_loading.parallel.peft_setup import configure_adapter_training
 from halo.models.introspection.config_access import config_model_types
 from halo.models.introspection.context_window import resolve_model_context_window
+from halo.models.loopnull import LoopNullConfig
 from halo.models.moe.config_fields import has_routed_experts
 from halo.models.moe.family_specs import llama_4_query_scale_start
 from halo.runtime.collectives import barrier, combine_across_ranks
@@ -356,13 +357,14 @@ def process_dataset(args: EnvironmentalGRPOScriptArguments, tokenizer, ds):
 
 
 def main():
-    args, env_config, async_config, grpo_config, model_config, dist_args = parse_script_args(
+    args, env_config, async_config, grpo_config, model_config, dist_args, loopnull_config = parse_script_args(
         EnvironmentalGRPOScriptArguments,
         EnvironmentConfig,
         AsyncRolloutConfig,
         GRPOConfig,
         ModelArguments,
         ParallelismArguments,
+        LoopNullConfig,
     )
 
     reject_unsupported_args(
@@ -555,6 +557,7 @@ def main():
         callbacks=callbacks,
         async_config=async_config,
         environment_config=env_config,
+        loopnull_config=loopnull_config,
         save_completions=args.save_completions,
         **distributed_trainer_kwargs(args, parallelism_config, dataset_presharded=dataset_presharded),
     )

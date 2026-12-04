@@ -16,6 +16,7 @@ from halo.environments.rollout_config import RANDOM_REASONING_EFFORT, resolve_ro
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 from halo.models.introspection.context_window import is_bounded_length
 from halo.models.introspection.unwrapping import unwrap_framework_wrappers
+from halo.models.loopnull import LoopNullConfig, apply_loopnull_to_peft_model
 from halo.trainers.construction.training_args_overrides import keep_all_dataset_columns
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
 from halo.trainers.full_logits_memory import LogitsWidth
@@ -120,6 +121,7 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
 
     def __init__(self, *args, **kwargs):
         self.async_config = kwargs.pop("async_config", None) or AsyncRolloutConfig()
+        self.loopnull_config: LoopNullConfig | None = kwargs.pop("loopnull_config", None)
         self._use_chunked_grpo_logprobs = self.async_config.use_chunked_grpo_logprobs
         self._log_phase_times = self.async_config.log_phase_times
         _, kwargs = self._begin_on_policy_init(args, kwargs)
@@ -162,6 +164,8 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         self._configure_importance_sampling()
         reject_unread_grpo_knobs(self.args)
         self._init_async_state()
+        if self.loopnull_config is not None and self.loopnull_config.loopnull_enabled:
+            apply_loopnull_to_peft_model(self.model, self.loopnull_config)
         self._finish_on_policy_init()
         self._configure_phase_timers()
         self._configure_row_span_stash()

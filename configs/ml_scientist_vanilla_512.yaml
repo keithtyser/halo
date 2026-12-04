@@ -1,0 +1,104 @@
+# Arm Vanilla (Matched Full-Epoch MaxRL-GRPO Baseline, Frozen Prelude L0-5)
+# Matched 512-step (1.00 full epoch, 4,096 episodes) Astra Audit #9 locked recipe on Inkling-2-Mini.
+# Frozen Prelude (L0-5), 18 adapted layers (Looped Core L6-17 + Coda L18-23 = 90 modules / 180 tensors).
+# Launch:
+#   torchrun --nproc_per_node=1 scripts/training/grpo/environmental.py configs/ml_scientist_vanilla_512.yaml
+
+# --- Model ---
+model_name_or_path: /home/keith/halo-scratch/models/Inkling-2-Mini
+pad_token: "<|endoftext|>"
+frozen_quantized_experts: false
+bf16: true
+moe_balancing: none
+
+# --- LoRA (Frozen Prelude L0-5; Tied Core L6-17 + Coda L18-23 attention-only r=16, alpha=32) ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.(?:[6-9]|1[0-9]|2[0-3])\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- LoopNull-RL / Subspace Constraint ---
+loopnull_enabled: false
+loopnull_basis_path: null
+loopnull_scale: 1.0
+loopnull_expected_sha256: null
+
+# --- Environment & Rewards (Keyless Synthetic Train Tasks) ---
+environment_type: ml_scientist
+max_turns: 12
+environment_kwargs:
+  sandbox_backend: local_venv
+  sandbox_python: /home/keith/venvs/ml_sandbox/bin/python
+  default_python_timeout_s: 30
+  max_python_timeout_s: 120
+  inject_problem_in_prompt: true
+  max_observation_chars: 1800
+  grader_salt_file: /home/keith/halo-scratch/secrets/train_grader_salt.txt
+
+rewards:
+  - source: environment
+    weight: 1.0
+
+# --- Rollout Server (vLLM adapter sync) ---
+rollout_server_url: http://127.0.0.1:8100
+model_name: /home/keith/halo-scratch/models/Inkling-2-Mini
+rollout_adapter_sync: true
+rollout_adapter_dir: /home/keith/halo-scratch/adapters-vllm-8100
+rollout_connection_timeout: 600.0
+request_timeout: 300.0
+rollout_actor_budget: 16
+max_concurrent_rollouts: 16
+rollout_temperature: 0.85
+rollout_top_p: 0.95
+rollout_max_tokens: 3072
+rollout_max_episode_tokens: 24576
+train_on_sampled_tokens: true
+enable_prefetch: true
+
+# --- Dataset (512 unique procedural train prompts; zero overlap with real-world eval) ---
+dataset: /home/keith/halo-scratch/data/ml_train_prompts.jsonl
+test_size: null
+prompt_field: prompt
+context_fields:
+  - seed
+  - tier
+max_prompt_length: null
+remove_unused_columns: false
+
+# --- GRPO + MaxRL (Pure On-Policy, Zero External Teachers) ---
+num_generations: 8
+use_maxrl: true
+scale_rewards: none
+beta: 0.02
+loss_type: dapo
+
+# --- Training (1.00 Full Epoch = 512 steps x 8 rollouts = 4,096 episodes) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+use_chunked_grpo_logprobs: true
+loss_forward_importance_weights: true
+max_train_row_tokens: 13312
+max_steps: 512
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 26
+weight_decay: 0.0
+max_grad_norm: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+seed: 42
+data_seed: 42
+
+# --- Output & Logging (8 evenly spaced checkpoints across full epoch) ---
+output_dir: /home/keith/halo-scratch/checkpoints/vanilla-maxrl-512s-s42
+save_steps: 64
+save_total_limit: 10
+logging_steps: 1
+logging_first_step: true
+log_phase_times: true
+save_completions: true
+report_to: wandb
+run_name: vanilla-maxrl-512s-s42
