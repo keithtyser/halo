@@ -269,11 +269,21 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
 
     @contextmanager
     def _reference_policy(self) -> Iterator[nn.Module]:
-        """The frozen ``ref_model`` when the trainer holds one, else the PEFT policy with its adapters disabled."""
+        """The frozen ``ref_model`` when the trainer holds one, else frozen ``sft_ref`` if attached (FSDP2-safe),
+        else the PEFT policy with its adapters disabled."""
         if self.ref_model is not None:
             yield self.ref_model
             return
-        with self.accelerator.unwrap_model(self.model).disable_adapter():
+        unwrapped = self.accelerator.unwrap_model(self.model)
+        from halo.models.introspection.unwrapping import find_peft_model
+        from halo.models.loopnull import has_sft_reference_adapter, sft_reference_adapter_context
+
+        peft_model = find_peft_model(unwrapped)
+        if peft_model is not None and has_sft_reference_adapter(peft_model):
+            with sft_reference_adapter_context(peft_model):
+                yield self.model
+            return
+        with unwrapped.disable_adapter():
             yield self.model
 
     @contextmanager

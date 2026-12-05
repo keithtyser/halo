@@ -59,9 +59,12 @@ from halo.models.introspection.unwrapping import (
 from halo.models.moe.family_specs import inkling2_pre_524_adapter_reason
 from halo.models.loopnull import (
     has_loopnull_subspace,
+    has_sft_reference_adapter,
     materialize_loopnull_peft_state,
     remap_loopnull_restore_state,
     save_loopnull_resume_sidecar,
+    save_loopnull_sft_ref_manifest,
+    verify_loopnull_sft_ref_manifest,
 )
 from halo.runtime.consensus import DeferredRankFailure, agree_across_ranks, barrier_on_exit, reject_across_ranks
 from halo.runtime.dtensor import copy_full_tensor, gather_full_tensors
@@ -205,7 +208,7 @@ def save_peft_adapters(ctx: CheckpointContext, output_dir: str) -> None:
     with barrier_on_exit(f"Writing the PEFT adapters to {output_dir}"):
         if ctx.is_save_rank:
             if state is None:
-                peft_model.save_pretrained(output_dir, save_embedding_layers=_saves_embedding_layers(peft_model))
+                peft_model.save_pretrained(output_dir, selected_adapters=["default"], save_embedding_layers=_saves_embedding_layers(peft_model))
                 apply_umask_mode(os.path.join(output_dir, ADAPTER_SAFETENSORS_FILE))
             elif mixed:
                 write_mixed_adapter_config(peft_config, ctx.parallelism_config.expert_lora, output_dir)
@@ -215,6 +218,8 @@ def save_peft_adapters(ctx: CheckpointContext, output_dir: str) -> None:
                 write_adapter_file(_adapter_file_state(ctx, {**state, **expert_state}), output_dir)
             if loopnull_active and loopnull_raw_u:
                 save_loopnull_resume_sidecar(peft_model, output_dir, loopnull_raw_u)
+            if has_sft_reference_adapter(peft_model):
+                save_loopnull_sft_ref_manifest(peft_model, output_dir)
             logger.info(f"Saved {saved}")
             write_training_provenance(ctx.model, output_dir)
             # The hand-written branches write no card, and PEFT rebuilds the tags from ``model_tags``, which only an
@@ -417,6 +422,15 @@ def restore_adapters(checkpoint: str, model, *, is_cp_mode: bool) -> str | None:
         attention=peft_model.peft_config["default"].to_dict() if peft_model is not None else None,
         expert=expert_lora_config_fields(expert_spec) if expert_spec is not None else None,
     )
+    ref_manifest_err: str | None = None
+    try:
+        verify_loopnull_sft_ref_manifest(
+            peft_model, checkpoint, policy_payload_present=(loaded_path is not None)
+        )
+    except Exception as err:
+        ref_manifest_err = str(err)
+    reject_across_ranks(ref_manifest_err, f"LoopNull Stage-2 SFT reference resume check from {checkpoint}", RuntimeError)
+
     if loaded_path is None:
         return None  # no adapters anywhere: full fine-tuning
 

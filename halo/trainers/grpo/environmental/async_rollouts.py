@@ -630,6 +630,12 @@ class AsyncRolloutMixin:
             f"{PREFETCH_PENDING_PREFIX}-* files to open with cold rounds.",
         )
         if path is None:
+            ln_cfg = getattr(self, "loopnull_config", None)
+            if self._prefetch_enabled and ln_cfg is not None and getattr(ln_cfg, "loopnull_sft_init_path", None):
+                raise FileNotFoundError(
+                    f"Stage-2 LoopNull-RL resume with enable_prefetch=True requires prefetch sidecar "
+                    f"{prefetch_pending_filename(get_global_rank(), get_global_world_size())} in {checkpoint}"
+                )
             if is_global_main_process():
                 prefetched = (
                     " and opens with cold rounds: if the saving run prefetched, the batches it had drawn but not "
@@ -645,13 +651,29 @@ class AsyncRolloutMixin:
             return
         if "halting" in payload:
             self._restore_halting_counters(payload["halting"])
+        from halo.runtime.consensus import reject_across_ranks
+
+        ln_cfg = getattr(self, "loopnull_config", None)
+        is_stage2_sft_rl = ln_cfg is not None and bool(getattr(ln_cfg, "loopnull_sft_init_path", None))
         if not self._prefetch_enabled:
+            disabled_err = (
+                f"Stage-2 LoopNull-RL resume refused: {path} holds {len(payload['rounds'])} pending prefetch "
+                f"rounds, but enable_prefetch=False would silently drop them."
+                if (is_stage2_sft_rl and payload["rounds"])
+                else None
+            )
+            reject_across_ranks(disabled_err, f"Stage-2 prefetch disabled resume check from {checkpoint}", ValueError)
             if payload["rounds"] and is_global_main_process():
                 logger.warning(
                     f"{path} holds pending prefetch rounds this run does not prefetch; they are not trained."
                 )
             return
         if not rank_consensus(payload["layout"] == self._prefetch_round_layout()).all_ok:
+            if is_stage2_sft_rl:
+                raise ValueError(
+                    f"Stage-2 LoopNull-RL resume refused: {checkpoint}'s pending prefetch layout {payload['layout']} "
+                    f"does not match live layout {self._prefetch_round_layout()}."
+                )
             if is_global_main_process():
                 logger.warning(
                     f"{checkpoint}'s pending prefetch rounds were drawn under {payload['layout']}, this run "
@@ -660,6 +682,13 @@ class AsyncRolloutMixin:
                 )
             return
         rounds, depth = list(payload["rounds"]), self.async_config.prefetch_depth
+        depth_err = (
+            f"Stage-2 LoopNull-RL resume refused: {path} holds {len(rounds)} pending prefetch rounds "
+            f"exceeding prefetch_depth={depth} (would silently drop {len(rounds) - depth} rounds)."
+            if (is_stage2_sft_rl and len(rounds) > depth)
+            else None
+        )
+        reject_across_ranks(depth_err, f"Stage-2 prefetch depth resume check from {checkpoint}", ValueError)
         if len(rounds) > depth and is_global_main_process():
             logger.warning(
                 f"{path} holds {len(rounds)} pending prefetch rounds, more than prefetch_depth={depth}: the "
