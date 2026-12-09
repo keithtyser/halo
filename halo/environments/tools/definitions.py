@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from halo.environments.episodes.messages import Message
-from halo.environments.sandbox.results import SandboxFault
+from halo.environments.sandbox.results import SandboxFault, SandboxInfraError
 
 # What reading model-authored arguments as JSON or a Python literal raises past a syntax error: an unhashable key
 # (``{[1]: 2}``) is a TypeError, deep nesting a RecursionError or MemoryError, an integer past Python's 4300-digit
@@ -290,6 +290,13 @@ class NativeToolResult:
     budget_spent: bool = False
     # Booked by type (infra or agent-caused) rather than as a tool error; it ends the episode.
     sandbox_fault: SandboxFault | None = None
+    # Unexecuted sibling call skipped because an earlier terminal tool (e.g. submit_final) ended the episode.
+    skipped_after_terminal: bool = False
 
     def to_message(self):
-        return Message.tool(self.content, self.tool_call_id, self.name)
+        executed_failure = (
+            (not self.success)
+            and (not self.skipped_after_terminal)
+            and (not isinstance(self.sandbox_fault, SandboxInfraError))
+        )
+        return Message.tool(self.content, self.tool_call_id, self.name, tool_failed=executed_failure)

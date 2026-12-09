@@ -43,6 +43,7 @@ from halo.trainers.grpo.environmental.trajectory_tokenize import (
     SAMPLED_IDS_MISSING_WARNING,
     TurnRow,
     single_trajectory_row,
+    _assistant_turn_had_tool_failure,
 )
 from halo.trainers.grpo.logprob_scoring import (
     FULL_LOGITS_BYTES_PER_LOGIT,
@@ -625,13 +626,24 @@ class GroupHindsightEnvironmentalGRPOTrainer(
             return single_trajectory_row(self._tokenize_trajectory(result))
 
         messages = traj.messages
+        strict_error_mask = bool(getattr(self.async_config, "mask_positive_error_turns", False))
         if any(m.token_ids is None for m in messages if m.role == "assistant" and not m.untrainable):
             remedy = (
                 "Run the vLLM server with --return-tokens-as-token-ids (docker-compose.vllm.yml passes it)."
                 if self._rollout_backend == VLLM_BACKEND
-                else "SGLang needs no server flag for this â€” the ids are requested per call, so a "
+                else "SGLang needs no server flag for this — the ids are requested per call, so a "
                 "rollout that returned none usually means the engine errored or was killed mid-turn."
             )
+            if strict_error_mask:
+                self._invalidate_unrenderable_episode(
+                    result,
+                    "a trainable assistant turn came back without sampled token_ids while "
+                    "mask_positive_error_turns is enabled, so falling back to a single whole-trajectory render "
+                    f"would erase per-turn error-credit masking. {remedy}",
+                )
+                if metas_list is not None:
+                    metas_list.append([TurnRowMeta(None, 0, is_whole_traj_fallback=True, is_untrainable=True)])
+                return single_trajectory_row(self._masked_trajectory_tensors())
             if self._rollout_env.rewrites_history_in_view:
                 self._invalidate_unrenderable_episode(
                     result,
@@ -645,7 +657,7 @@ class GroupHindsightEnvironmentalGRPOTrainer(
                 logger,
                 self._warned_once,
                 SAMPLED_IDS_MISSING_WARNING,
-                "train_on_sampled_tokens is on but a rollout returned no sampled token ids â€” falling back to "
+                "train_on_sampled_tokens is on but a rollout returned no sampled token ids — falling back to "
                 "re-tokenization for that trajectory. %s",
                 remedy,
             )
@@ -665,6 +677,37 @@ class GroupHindsightEnvironmentalGRPOTrainer(
             assistant_turn_idx += 1
             if not m.token_ids:
                 continue
+            if strict_error_mask and m.untrainable:
+                lp_ok = (
+                    not getattr(self, "_is_correction", False)
+                    or (
+                        m.token_logprobs is not None
+                        and len(m.token_logprobs) == len(m.token_ids)
+                        and all(math.isfinite(float(x)) for x in m.token_logprobs)
+                    )
+                )
+                if (not m.prompt_token_ids) or (not lp_ok):
+                    self._step_dropped_unaligned_untrainable = getattr(self, "_step_dropped_unaligned_untrainable", 0) + 1
+                    continue
+            if strict_error_mask and not m.untrainable:
+                if not m.prompt_token_ids:
+                    self._invalidate_unrenderable_episode(
+                        result,
+                        "mask_positive_error_turns requires engine prompt_token_ids on every trainable assistant turn.",
+                    )
+                    if metas_list is not None:
+                        metas_list.append([TurnRowMeta(None, 0, is_whole_traj_fallback=True, is_untrainable=True)])
+                    return single_trajectory_row(self._masked_trajectory_tensors())
+                if getattr(self, "_is_correction", False) and (
+                    not m.token_logprobs or len(m.token_logprobs) != len(m.token_ids)
+                ):
+                    self._invalidate_unrenderable_episode(
+                        result,
+                        "mask_positive_error_turns with IS correction requires aligned token_logprobs on every trainable assistant turn.",
+                    )
+                    if metas_list is not None:
+                        metas_list.append([TurnRowMeta(None, 0, is_whole_traj_fallback=True, is_untrainable=True)])
+                    return single_trajectory_row(self._masked_trajectory_tensors())
             if m.prompt_token_ids:
                 prompt_ids = list(m.prompt_token_ids)
             else:
@@ -690,13 +733,23 @@ class GroupHindsightEnvironmentalGRPOTrainer(
                 len(m.token_ids),
                 "a template re-render drift",
             ):
-                rows.append(self._sampled_turn_row(m, prompt_ids))
+                err_turn = strict_error_mask and _assistant_turn_had_tool_failure(messages, idx)
+                is_untr = bool(m.untrainable)
+                if is_untr:
+                    self._step_untrainable_rows = getattr(self, "_step_untrainable_rows", 0) + 1
+                if err_turn:
+                    self._step_error_masked_rows = getattr(self, "_step_error_masked_rows", 0) + 1
+                if is_untr and err_turn:
+                    self._step_overlap_rows = getattr(self, "_step_overlap_rows", 0) + 1
+                if hasattr(self, "_traj_error_flags"):
+                    self._traj_error_flags.append(bool(err_turn))
+                rows.append(self._sampled_turn_row(m, prompt_ids, force_negative_only=err_turn))
                 row_metas.append(
                     TurnRowMeta(
                         msg_idx=idx,
                         assistant_turn_idx=current_turn,
                         is_whole_traj_fallback=False,
-                        is_untrainable=bool(m.untrainable),
+                        is_untrainable=bool(m.untrainable or err_turn),
                     )
                 )
         if not rows:

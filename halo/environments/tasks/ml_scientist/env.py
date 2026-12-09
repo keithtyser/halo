@@ -1407,6 +1407,8 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
         trajectory.info["ml_experiments"] = []
         trajectory.info["ml_challenges"] = list(spec.challenges)
         trajectory.info["ml_task_id"] = spec.task_id
+        trajectory.info["seed"] = sanitized_ctx.get("seed") if isinstance(sanitized_ctx, dict) else None
+        trajectory.info["tier"] = getattr(spec, "tier", sanitized_ctx.get("tier") if isinstance(sanitized_ctx, dict) else None)
         trajectory.info["ml_metric_name"] = spec.metric_name
         trajectory.info["ml_baseline_kind"] = spec.baseline_kind
         trajectory.info["ml_used_submit_tool"] = False
@@ -1502,6 +1504,7 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
                             content="Skipped: episode already submitted.",
                             success=False,
                             refused=False,
+                            skipped_after_terminal=True,
                         )
                     )
                     continue
@@ -1552,6 +1555,7 @@ class MLScientistEnvironment(AsyncNativeToolUseEnvironment):
                             content="Skipped: episode already submitted.",
                             success=False,
                             refused=False,
+                            skipped_after_terminal=True,
                         )
                     )
                     continue

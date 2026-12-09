@@ -60,6 +60,7 @@ from halo.models.moe.family_specs import inkling2_pre_524_adapter_reason
 from halo.models.loopnull import (
     has_loopnull_subspace,
     has_sft_reference_adapter,
+    has_strict_stage2_reference,
     materialize_loopnull_peft_state,
     remap_loopnull_restore_state,
     save_loopnull_resume_sidecar,
@@ -218,7 +219,7 @@ def save_peft_adapters(ctx: CheckpointContext, output_dir: str) -> None:
                 write_adapter_file(_adapter_file_state(ctx, {**state, **expert_state}), output_dir)
             if loopnull_active and loopnull_raw_u:
                 save_loopnull_resume_sidecar(peft_model, output_dir, loopnull_raw_u)
-            if has_sft_reference_adapter(peft_model):
+            if has_strict_stage2_reference(peft_model):
                 save_loopnull_sft_ref_manifest(peft_model, output_dir)
             logger.info(f"Saved {saved}")
             write_training_provenance(ctx.model, output_dir)

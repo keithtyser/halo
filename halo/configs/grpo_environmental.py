@@ -12,6 +12,7 @@ from halo.config_validation import (
     differs_from_default,
     present,
     require_finite,
+    require_bool,
     require_int,
     require_text,
 )
@@ -519,6 +520,21 @@ class AsyncRolloutConfig(
         default=RolloutConfig.retry_base_wait,
         metadata={"help": "Base wait time in seconds for exponential backoff between retries."},
     )
+    time_share_rollout_engines: bool = field(
+        default=False,
+        metadata={
+            "help": "Alternate GPU residency between sleeping vLLM rollout servers (--enable-sleep-mode) and the "
+            "FSDP2 trainer (Architecture A colocated local RL). Requires synchronous rollouts (enable_prefetch=false) "
+            "and rollout_adapter_sync=true."
+        },
+    )
+    time_share_sleep_level: int = field(
+        default=1,
+        metadata={
+            "help": "vLLM /sleep level used when time_share_rollout_engines is true (1 offloads weights to host RAM "
+            "and frees KV cache; 2 discards weights and requires reload)."
+        },
+    )
 
     def _validate_fields(self) -> None:
         """Normalizes ``rollout_chat_template_kwargs`` to carry ``enable_thinking: False`` under ``rollout_thinking:
@@ -539,6 +555,17 @@ class AsyncRolloutConfig(
         )
         require_int(owner, ge=0, le=65535, rollout_group_port=self.rollout_group_port)
         self._validate_rollout_servers(owner)
+        require_bool(owner, time_share_rollout_engines=self.time_share_rollout_engines)
+        require_int(owner, ge=1, le=2, time_share_sleep_level=self.time_share_sleep_level)
+        if self.time_share_rollout_engines:
+            if self.prefetch_active():
+                raise ValueError(
+                    f"{owner}: time_share_rollout_engines=True requires synchronous rollouts (set enable_prefetch: false)"
+                )
+            if not self.rollout_adapter_sync:
+                raise ValueError(
+                    f"{owner}: time_share_rollout_engines=True requires rollout_adapter_sync: true"
+                )
         # Above 1 the depth sizes the prefetch pipeline; without one it would parse and hold no round.
         if self.prefetch_depth > 1 and not self.prefetch_active():
             why = (
@@ -682,9 +709,11 @@ class AsyncRolloutConfig(
         return [self.rollout_server_url]
 
     def prefetch_active(self) -> bool:
-        """``enable_prefetch`` where set, else two or more rollout servers. Every push pauses all servers together, so
-        one server overlaps as several do; unset keeps a lone one on-policy."""
+        """``enable_prefetch`` where set, else two or more rollout servers (off when time-sharing). Every push pauses
+        all servers together, so one server overlaps as several do; unset keeps a lone one on-policy."""
         if self.enable_prefetch is None:
+            if self.time_share_rollout_engines:
+                return False
             return len(self.get_server_urls()) > 1
         return self.enable_prefetch
 

@@ -90,6 +90,16 @@ class LoopNullConfig(ValidatedConfig):
             )
         },
     )
+    loopnull_merged_base_ref: bool = field(
+        default=False,
+        metadata={
+            "help": (
+                "Explicit Stage-2 merged-base KL reference mode (mutually exclusive with loopnull_sft_init_path). "
+                "Binds the frozen merged SFT backbone weights/buffers/config and basis digest into the checkpoint "
+                "manifest and enforces strict policy, manifest, and prefetch-sidecar checks on cold resume."
+            )
+        },
+    )
 
     def validate(self) -> None:
         if not isinstance(self.loopnull_enabled, bool):
@@ -103,6 +113,11 @@ class LoopNullConfig(ValidatedConfig):
                 raise ValueError("loopnull_enabled=True requires loopnull_basis_path.")
             if not os.path.isfile(self.loopnull_basis_path):
                 raise FileNotFoundError(f"loopnull_basis_path does not exist: {self.loopnull_basis_path}")
+        if self.loopnull_merged_base_ref:
+            if not self.loopnull_enabled:
+                raise ValueError("loopnull_merged_base_ref requires loopnull_enabled=True.")
+            if self.loopnull_sft_init_path is not None:
+                raise ValueError("loopnull_merged_base_ref and loopnull_sft_init_path are mutually exclusive.")
         if self.loopnull_sft_init_path is not None:
             if not self.loopnull_enabled:
                 raise ValueError("loopnull_sft_init_path requires loopnull_enabled=True.")
@@ -656,6 +671,17 @@ def has_sft_reference_adapter(peft_model: PeftModel | None) -> bool:
     return peft_model is not None and LOOPNULL_SFT_REF_ADAPTER in getattr(peft_model, "peft_config", {})
 
 
+def has_merged_base_reference(peft_model: PeftModel | None) -> bool:
+    if peft_model is None:
+        return False
+    manifest = getattr(peft_model, "_loopnull_sft_ref_manifest", None)
+    return isinstance(manifest, dict) and manifest.get("mode") == "merged_base_ref"
+
+
+def has_strict_stage2_reference(peft_model: PeftModel | None) -> bool:
+    return has_sft_reference_adapter(peft_model) or has_merged_base_reference(peft_model)
+
+
 def _tensor_bytes_sha256(t: torch.Tensor) -> str:
     arr = t.detach().cpu().contiguous()
     return hashlib.sha256(arr.view(torch.uint8).numpy().tobytes()).hexdigest()
@@ -795,13 +821,13 @@ def _base_model_identity(peft_model: PeftModel) -> dict[str, str]:
 
 
 def save_loopnull_sft_ref_manifest(peft_model: PeftModel, output_dir: str) -> str | None:
-    """Persist cryptographic provenance of the frozen `sft_ref` KL anchor beside each Stage-2 RL checkpoint."""
-    if not has_sft_reference_adapter(peft_model):
+    """Persist cryptographic provenance of the frozen Stage-2 KL anchor (`sft_ref` or merged-base) beside each checkpoint."""
+    if not has_strict_stage2_reference(peft_model):
         return None
     manifest = getattr(peft_model, "_loopnull_sft_ref_manifest", None)
     if not isinstance(manifest, dict):
         raise RuntimeError(
-            f"PeftModel has {LOOPNULL_SFT_REF_ADAPTER!r} adapter attached without verified _loopnull_sft_ref_manifest."
+            "Stage-2 LoopNull PeftModel is active without a verified _loopnull_sft_ref_manifest."
         )
     out_path = os.path.join(output_dir, LOOPNULL_SFT_REF_MANIFEST)
     tmp_path = f"{out_path}.tmp.{os.getpid()}"
@@ -840,10 +866,10 @@ def verify_loopnull_sft_ref_manifest(
     """Fail-closed check before restoring RL checkpoint adapters: guarantees `sft_ref` KL anchor identity,
     frozen base-weight digest, and RL policy payload presence cannot drift or silently degrade on resume."""
     manifest_path = os.path.join(checkpoint_dir, LOOPNULL_SFT_REF_MANIFEST)
-    has_ref = has_sft_reference_adapter(peft_model)
+    has_ref = has_strict_stage2_reference(peft_model)
     exists = os.path.isfile(manifest_path)
 
-    # Audit #35 Item 1: Complete all local preflight checks & JSON parsing, then agree collectively across
+    # Audit #35 Item 1 & Audit #57: Complete all local preflight checks & JSON parsing, then agree collectively across
     # all ranks BEFORE either returning early or entering _base_model_identity() FSDP2 all_gather collectives!
     local_exc: BaseException | None = None
     needs_verify = False
@@ -859,13 +885,13 @@ def verify_loopnull_sft_ref_manifest(
             needs_verify = False
         elif has_ref and not exists:
             raise FileNotFoundError(
-                f"Refusing Stage-2 RL resume from {checkpoint_dir}: live model has frozen {LOOPNULL_SFT_REF_ADAPTER!r} "
+                f"Refusing Stage-2 RL resume from {checkpoint_dir}: live model has strict Stage-2 KL reference "
                 f"but checkpoint is missing {LOOPNULL_SFT_REF_MANIFEST}."
             )
         elif exists and not has_ref:
             raise ValueError(
                 f"Refusing resume from Stage-2 RL checkpoint {checkpoint_dir}: checkpoint carries {LOOPNULL_SFT_REF_MANIFEST} "
-                f"but live model has no frozen {LOOPNULL_SFT_REF_ADAPTER!r} adapter (set matching loopnull_sft_init_path)."
+                f"but live model has neither loopnull_sft_init_path nor loopnull_merged_base_ref enabled."
             )
         else:
             assert peft_model is not None
@@ -876,6 +902,13 @@ def verify_loopnull_sft_ref_manifest(
                 saved_raw = json.load(fh)
             if not isinstance(saved_raw, dict):
                 raise ValueError(f"Invalid {manifest_path}: expected JSON object.")
+            live_mode = live_raw.get("mode", "sft_ref_adapter")
+            saved_mode = saved_raw.get("mode", "sft_ref_adapter")
+            if live_mode != saved_mode:
+                raise ValueError(
+                    f"Refusing Stage-2 RL resume from {checkpoint_dir}: KL reference mode mismatch "
+                    f"(checkpoint={saved_mode!r} != live={live_mode!r})."
+                )
             live = live_raw
             saved = saved_raw
             needs_verify = True
@@ -889,12 +922,13 @@ def verify_loopnull_sft_ref_manifest(
 
     live_now_base = _base_model_identity(peft_model)
     mismatches: list[str] = []
-    for key in (
-        "adapter_safetensors_sha256",
-        "adapter_config_sha256",
-        "sidecar_sha256",
-        "basis_sha256",
-    ):
+    ref_mode = live.get("mode", "sft_ref_adapter")
+    req_keys = (
+        ("basis_sha256",)
+        if ref_mode == "merged_base_ref"
+        else ("adapter_safetensors_sha256", "adapter_config_sha256", "sidecar_sha256", "basis_sha256")
+    )
+    for key in req_keys:
         if not saved.get(key) or saved.get(key) != live.get(key):
             mismatches.append(f"{key}: checkpoint={saved.get(key)!r} != live={live.get(key)!r}")
     for bkey in (
@@ -1034,7 +1068,28 @@ def initialize_loopnull_on_peft_model(
     if not config.loopnull_enabled:
         return {"enabled": False, "wrapped": 0}
     if not config.loopnull_sft_init_path:
-        return apply_loopnull_to_peft_model(model, config, adapter_name=adapter_name)
+        summary = apply_loopnull_to_peft_model(model, config, adapter_name=adapter_name)
+        if config.loopnull_merged_base_ref:
+            peft_model = find_peft_model(model)
+            if peft_model is None:
+                raise ValueError("loopnull_merged_base_ref requires a PeftModel (use_peft=True).")
+            base_ident = _base_model_identity(peft_model)
+            expected_u: dict[str, tuple[str, str]] = {}
+            for sub_name, sub_mod in iter_subspace_lora_a(peft_model):
+                expected_u[sub_name] = (str(sub_mod.weight.dtype), _tensor_bytes_sha256(sub_mod.weight))
+            peft_model._loopnull_post_setup_expected_u = expected_u
+            manifest = {
+                "version": 1,
+                "mode": "merged_base_ref",
+                "sft_ref_adapter": None,
+                "basis_sha256": summary["basis_sha256"],
+                "scale": float(config.loopnull_scale),
+                "warmstart_core_u_count": len(expected_u),
+                **base_ident,
+            }
+            peft_model._loopnull_sft_ref_manifest = manifest
+            summary.update({"mode": "merged_base_ref", "warmstart_core_u_count": len(expected_u), **base_ident})
+        return summary
 
     peft_model = find_peft_model(model)
     if peft_model is None:

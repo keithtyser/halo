@@ -166,6 +166,51 @@ def maxrl_zero_mean_groups(rewards: torch.Tensor, num_generations: int, valid_ma
     return valid_group_stats(rewards, num_generations, valid_mask)[0].squeeze(1) <= 0
 
 
+def tailrl_group_advantages(
+    rewards: torch.Tensor,
+    num_generations: int,
+    valid_mask: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Tail-Likelihood RL advantages (Zanette et al., arXiv:2609.02987) over valid non-negative group rewards.
+
+    For each group's M valid rewards sorted ascending as 0 = r_(0) <= r_(1) <= ... <= r_(M),
+    each successive gap (r_(j) - r_(j-1)) is weighted by inverse empirical survival M / (M - j + 1):
+        raw_(i) = M * sum_{j=1..i} (r_(j) - r_(j-1)) / (M - j + 1)
+        A_(i)   = raw_(i) - mean_k(raw_(k))
+    Exact tie-invariance holds because gap_j = 0 whenever r_(j) == r_(j-1). Matches MaxRL within
+    FP32 numerical tolerance (< 1e-6) on binary {0, 1} rewards and assigns exact 0.0 to invalid rows,
+    singleton groups, and constant/all-zero groups.
+    """
+    _verify_non_negative(rewards, valid_mask)
+    grouped = _grouped(rewards, num_generations)
+    out = torch.zeros_like(grouped, dtype=torch.float32)
+    mask_g = (
+        _grouped(valid_mask.to(torch.bool), num_generations)
+        if valid_mask is not None
+        else torch.ones_like(grouped, dtype=torch.bool)
+    )
+    for g in range(grouped.shape[0]):
+        vm = mask_g[g]
+        m = int(vm.sum().item())
+        if m <= 1:
+            continue
+        vals = grouped[g, vm].to(torch.float32)
+        r_sorted, order = torch.sort(vals)
+        if float((r_sorted[-1] - r_sorted[0]).item()) <= 1e-12:
+            continue
+        prev = torch.cat([torch.zeros(1, device=vals.device, dtype=torch.float32), r_sorted[:-1]])
+        gaps = r_sorted - prev
+        survivors = torch.arange(m, 0, -1, device=vals.device, dtype=torch.float32)
+        raw_sorted = float(m) * torch.cumsum(gaps / survivors, dim=0)
+        adv_sorted = raw_sorted - raw_sorted.mean()
+        adv_valid = torch.empty_like(adv_sorted)
+        adv_valid[order] = adv_sorted
+        out[g, vm] = adv_valid
+    advantages = out.flatten().to(dtype=rewards.dtype)
+    _verify_finite(rewards, advantages)
+    return advantages
+
+
 def group_relative_advantages(
     rewards: torch.Tensor,
     num_generations: int,
@@ -173,14 +218,15 @@ def group_relative_advantages(
     valid_mask: torch.Tensor | None = None,
     already_gathered: bool = False,
     std_floor: float = 0.0,
-    normalizer: Literal["std", "mean"] = "std",
+    normalizer: Literal["std", "mean", "tailrl"] = "std",
 ) -> torch.Tensor:
     """Reward minus its group mean, optionally rescaled. Under ``normalizer="std"`` the divisor is
     ``max(std, std_floor)``, so a near-degenerate group's shaping noise is not inflated to full-scale advantages.
-    ``normalizer="mean"`` is MaxRL's (arXiv:2602.02710): the divisor is the valid members' mean, and a group whose mean
-    is not positive gets 0. It needs non-negative rewards, checked on every rank together, and no ``scale_rewards``."""
-    if normalizer == "mean" and scales_rewards(scale_rewards):
-        raise ValueError(f"MaxRL's mean divisor replaces scale_rewards={scale_rewards!r}; set scale_rewards: none")
+    ``normalizer="mean"`` is MaxRL's (arXiv:2602.02710) and ``normalizer="tailrl"`` is TailRL's (arXiv:2609.02987)."""
+    if normalizer in ("mean", "tailrl") and scales_rewards(scale_rewards):
+        raise ValueError(f"{normalizer} replaces scale_rewards={scale_rewards!r}; set scale_rewards: none")
+    if normalizer == "tailrl":
+        return tailrl_group_advantages(rewards, num_generations, valid_mask=valid_mask)
     grouped = _grouped(rewards, num_generations)
     if valid_mask is not None:
         group_mean, valid_std = valid_group_stats(rewards, num_generations, valid_mask)

@@ -1,3 +1,4 @@
+import os
 """Async environmental GRPO trainer: multi-turn rollouts from Ray actors over vLLM or SGLang, weights synced
 back over NCCL. No CP (``logits_to_keep`` and global log-prob sums)."""
 
@@ -201,6 +202,11 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         self._configure_packed_microbatches()
         self._configure_score_centering()
         self._configure_loss_forward_weights()
+        from halo.callbacks.stage2_guardrails import MLRCanonicalCommitCallback, Stage2RuntimeGuardrailCallback
+        if getattr(self, "_save_completions", False):
+            self.add_callback(MLRCanonicalCommitCallback(self))
+        if os.environ.get("HALO_STAGE2_GUARDRAILS", "0") == "1":
+            self.add_callback(Stage2RuntimeGuardrailCallback(self))
 
     @classmethod
     def declared_row_length(cls, training_config, *sources) -> int | None:
@@ -217,10 +223,12 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
 
     def _configure_rollout_state(self) -> None:
         cfg = self.async_config
-        if cfg.use_maxrl:
-            # First, since a floor beside MaxRL would also trip the inert-floor check, with a less direct message.
+        if cfg.use_maxrl or cfg.use_tailrl:
+            # First, since a floor beside MaxRL/TailRL would also trip the inert-floor check, with a less direct message.
             reject_conflicting_maxrl(self.args.scale_rewards, cfg.scale_rewards_std_floor)
             reject_negative_reward_terms_under_maxrl(cfg, price_on=self._reasoning_price_on)
+        if cfg.mask_positive_error_turns and not cfg.train_on_sampled_tokens:
+            raise ValueError("mask_positive_error_turns requires train_on_sampled_tokens: true (one row per assistant turn).")
         self._rollout_backend = cfg.rollout_backend
         self._rollout_weight_precision = cfg.rollout_weight_precision
         self._rollout_adapter_sync = cfg.rollout_adapter_sync
@@ -251,8 +259,19 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         )
 
     def train(self, *args, **kwargs):
+        resume_arg = kwargs.get("resume_from_checkpoint") if "resume_from_checkpoint" in kwargs else (args[0] if args else None)
+        if resume_arg is True:
+            from transformers.trainer_utils import get_last_checkpoint
+            out_dir = getattr(getattr(self, "args", None), "output_dir", None)
+            self._resolved_resume_checkpoint = get_last_checkpoint(out_dir) if out_dir else None
+        elif isinstance(resume_arg, (str, os.PathLike)) and str(resume_arg):
+            self._resolved_resume_checkpoint = str(resume_arg)
+        else:
+            self._resolved_resume_checkpoint = None
         try:
             self._init_async_components()
+            if getattr(self, "_rollout_manager", None) is not None and getattr(self, "_adapter_sync", None) is not None:
+                self._rollout_manager._adapter_digests = self._adapter_sync.adapter_digests
             return super().train(*args, **kwargs)
         finally:
             self._cleanup_async_components()
@@ -260,7 +279,11 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
     def training_step(self, model, inputs, num_items_in_batch=None):
         # Gated on the attempt stamp, not the synced one: the cadence gate declines most steps, and
         # re-entering the path on every microbatch of a declined step costs a collective and a barrier.
-        if self.state.global_step > 0 and self.state.global_step != self._last_sync_attempt_step:
+        if (
+            not self.async_config.time_share_rollout_engines
+            and self.state.global_step > 0
+            and self.state.global_step != self._last_sync_attempt_step
+        ):
             self._last_sync_attempt_step = self.state.global_step
             self._sync_weights_to_engine_fenced()
         if self._routing_injector is None:
@@ -288,7 +311,7 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         # One rollout per row: TRL's RepeatSampler already expanded each prompt num_generations times.
         expanded_prompts, expanded_contexts = self._extract_prompts_and_contexts(inputs[:episodes])
         next_round = None
-        if self._split_train_group and mode == "train" and self._prefetch_enabled:
+        if getattr(self, "_split_train_group", False) and mode == "train" and self._prefetch_enabled:
             if not hasattr(self, "_split_order"):
                 self._split_order = list(dict.fromkeys(self._get_train_sampler(self.train_dataset)))
             i = self.state.global_step
@@ -322,7 +345,47 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
             # A wedged prefetch is fenced before the synchronous fallback: peers that hit are already
             # waiting here, and a full fallback round can outlast DIST_NCCL_TIMEOUT_MINUTES.
             self._batch_errors.reject()
-            if collects and rollout_results is None:
+            if self.async_config.time_share_rollout_engines and rollout_results is None:
+                from halo.models.introspection.unwrapping import unwrap_framework_wrappers as _unwrap_fw
+                from halo.trainers.grpo.rollout.time_share import (
+                    offload_trainer_to_cpu,
+                    reload_trainer_to_cuda,
+                    sleep_vllm_servers,
+                    wake_vllm_servers,
+                )
+                ts_urls = self.async_config.get_server_urls()
+                staged_adapter = None
+                needs_sync = (
+                    self._adapter_sync is not None
+                    and (
+                        self._last_pushed_step != self.state.global_step
+                        or self._adapter_sync.versions.current is None
+                    )
+                )
+                if needs_sync:
+                    staged_adapter = self._adapter_sync.stage_adapter(_unwrap_fw(self.model))
+                offload_state = offload_trainer_to_cpu(self.model, getattr(self, "optimizer", None), device)
+                vllm_woken = False
+                try:
+                    wake_vllm_servers(ts_urls, timeout=self.async_config.rollout_connection_timeout)
+                    vllm_woken = True
+                    if staged_adapter is not None:
+                        self._adapter_sync.publish_staged(staged_adapter)
+                        self._last_sync_attempt_step = self.state.global_step
+                        self._last_pushed_step = self.state.global_step
+                    if collects:
+                        rollout_results = self._loop.run_until_complete(
+                            self._rollout_manager.collect_rollouts(expanded_prompts, expanded_contexts)
+                        )
+                finally:
+                    if vllm_woken:
+                        sleep_vllm_servers(
+                            ts_urls,
+                            level=self.async_config.time_share_sleep_level,
+                            timeout=self.async_config.rollout_connection_timeout,
+                        )
+                    reload_trainer_to_cuda(self.model, getattr(self, "optimizer", None), offload_state)
+            elif collects and rollout_results is None:
                 rollout_results = self._loop.run_until_complete(
                     self._rollout_manager.collect_rollouts(expanded_prompts, expanded_contexts)
                 )
@@ -339,7 +402,7 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         # Every TP/ETP group rank tokenizes the leader's rollouts (a follower passes ``None``), or the in-forward
         # collectives deadlock.
         rollout_results = self._broadcast_object_from_tp_leader(rollout_results)
-        if self._split_train_group and mode == "train" and self._prefetch_enabled:
+        if getattr(self, "_split_train_group", False) and mode == "train" and self._prefetch_enabled:
             for slot, result in enumerate(rollout_results):
                 if result.trajectory is not None:
                     result.trajectory.info.update(
@@ -407,12 +470,70 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
             return self._noop_loss()
         if self._routing_injector is not None and model.training and isinstance(inputs, dict):
             self._arm_loss_forward_replay(inputs)
-        return super().compute_loss(
+        track_kl = bool(model.training and hasattr(self, "_metrics") and isinstance(self._metrics.get("train"), dict))
+        kl_before = len(self._metrics["train"].get("kl", ())) if track_kl else 0
+        has_active = True
+        if track_kl and isinstance(inputs, dict):
+            cmask = inputs.get("completion_mask")
+            if isinstance(cmask, torch.Tensor):
+                has_active = bool(cmask.any().item())
+        out = super().compute_loss(
             model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch
         )
+        if track_kl:
+            kl_list = self._metrics["train"].get("kl", ())
+            if len(kl_list) > kl_before:
+                statuses = getattr(self, "_stage2_kl_statuses", None)
+                if statuses is None:
+                    statuses = []
+                    self._stage2_kl_statuses = statuses
+                import math as _math
+                for v in kl_list[kl_before:]:
+                    if not has_active:
+                        statuses.append(("empty", v))
+                    elif v is None or not _math.isfinite(float(v)):
+                        statuses.append(("nonfinite", v))
+                    else:
+                        statuses.append(("finite", float(v)))
+        return out
+
+    def _snapshot_stage2_raw_kl(self) -> dict[str, Any]:
+        """Inspect raw per-microbatch KL values BEFORE TRL's nanmean strips NaNs and clears _metrics['train']."""
+        import math as _math
+        raw_vals = list(self._metrics.get("train", {}).get("kl", ())) if hasattr(self, "_metrics") else []
+        statuses = list(getattr(self, "_stage2_kl_statuses", []) or [])
+        self._stage2_kl_statuses = []
+        if len(raw_vals) > len(statuses):
+            for v in raw_vals[len(statuses):]:
+                if v is None or not _math.isfinite(float(v)):
+                    statuses.append(("nonfinite", v))
+                else:
+                    statuses.append(("finite", float(v)))
+        n_nonfinite = sum(1 for tag, _ in statuses if tag == "nonfinite")
+        n_finite = sum(1 for tag, _ in statuses if tag == "finite")
+        n_empty = sum(1 for tag, _ in statuses if tag == "empty")
+        n_contributing = n_nonfinite + n_finite
+        if n_nonfinite > 0:
+            status = "nonfinite"
+        elif n_contributing > 0:
+            status = "finite"
+        elif n_empty > 0:
+            status = "empty_contribution"
+        else:
+            status = "absent"
+        return {
+            "status": status,
+            "nonfinite": n_nonfinite > 0,
+            "n_nonfinite": n_nonfinite,
+            "n_finite": n_finite,
+            "n_empty": n_empty,
+            "n_contributing": n_contributing,
+        }
 
     def log(self, logs: dict[str, float], start_time: float | None = None) -> None:
         mode = "eval" if not self.model.training else "train"
+        if mode == "train":
+            self._stage2_last_raw_kl = self._snapshot_stage2_raw_kl()
         # World reductions, gated on the config and the mode alone.
         if self._routing_injector is not None and mode == "train":
             flip = self._routing_injector.drain_flip_rate()

@@ -142,6 +142,24 @@ class AdvantageShapingArguments(ValidatedConfig):
             "See agent-docs/training-methods/async-grpo/objective.md#advantages."
         },
     )
+    use_tailrl: bool = field(
+        default=False,
+        metadata={
+            "help": "TailRL advantages (arXiv:2609.02987): upper-tail order-statistic likelihood advantage for "
+            "continuous non-negative rewards (reduces bit-for-bit to MaxRL on binary {0, 1} rewards while weighting "
+            "rare high-reward tail rollouts exponentially higher on continuous rewards). Mutually exclusive with "
+            "use_maxrl; requires non-negative rewards and scale_rewards: none."
+        },
+    )
+    mask_positive_error_turns: bool = field(
+        default=False,
+        metadata={
+            "help": "Grounded multi-turn credit assignment: tag any assistant turn whose immediately following tool "
+            "result failed (tool_failed=True) as negative_only, so winning episodes (advantage >= 0) never reinforce "
+            "buggy tool turns while losing episodes (advantage < 0) still penalize them. Requires "
+            "train_on_sampled_tokens: true."
+        },
+    )
     scale_rewards_std_floor: float = field(
         default=0.0,
         metadata={
@@ -174,6 +192,8 @@ class AdvantageShapingArguments(ValidatedConfig):
         require_finite(
             type(self).__name__, ge=0, why=" (0 = off)", scale_rewards_std_floor=self.scale_rewards_std_floor
         )
+        if self.use_maxrl and self.use_tailrl:
+            raise ValueError("use_maxrl and use_tailrl cannot both be True; choose one advantage estimator.")
 
 
 @dataclass(frozen=True)

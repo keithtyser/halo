@@ -166,19 +166,22 @@ def reject_conflicting_advantage_hooks(
     balance_token_mass: bool,
     recomputes_from_gathered_rewards: bool,
     use_maxrl: bool,
+    use_tailrl: bool = False,
 ) -> None:
     """Refuse the online advantage hooks the GRPO config or another hook cancels or diverges from."""
-    # Ahead of the inert-floor check, which a floor beside MaxRL would also trip with a less direct message.
-    if use_maxrl:
+    if use_maxrl and use_tailrl:
+        raise ValueError("use_maxrl and use_tailrl are mutually exclusive; set at most one.")
+    # Ahead of the inert-floor check, which a floor beside MaxRL/TailRL would also trip with a less direct message.
+    if use_maxrl or use_tailrl:
         reject_conflicting_maxrl(grpo_args.scale_rewards, std_floor)
     reject_inert_std_floor(grpo_args.scale_rewards, std_floor)
     if balance_token_mass:
         reject_unbalanceable_token_mass(grpo_args)
     if rlrr_config is not None:
-        if use_maxrl:
+        if use_maxrl or use_tailrl:
             raise ValueError(
-                "use_maxrl and use_rlrr cannot be combined: RLRR replaces the group-normalized advantages wholesale "
-                "with relative-ranking ones, so the MaxRL divisor would never apply. Set only one."
+                f"{'use_tailrl' if use_tailrl else 'use_maxrl'} and use_rlrr cannot be combined: RLRR replaces the group-normalized advantages "
+                "wholesale with relative-ranking ones, so the MaxRL/TailRL estimator would never apply. Set only one."
             )
         if std_floor > 0:
             raise ValueError(

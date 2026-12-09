@@ -832,5 +832,147 @@ def test_sync_include_tool_calls_selects_tool_arguments():
     ]
 
 
+
+
+def _policy_verdict(policies_map: dict[str, tuple[bool, str]]):
+    return _verdicts(
+        lambda _event: {
+            "flagged": any(flg for flg, _ in policies_map.values()),
+            "policies": {pid: {"flagged": flg, "name": nm} for pid, (flg, nm) in policies_map.items()},
+        }
+    )
+
+
+def test_whitecircle_veto_on_flag_config_and_composer_validation():
+    from halo.rewards.composer import RewardComposer
+    from halo.rewards.terms import ENVIRONMENT_REWARD_SOURCES, EnvironmentTerm, OnError, parse_reward_terms
+
+    # from_config defaults weight=0.0 and preserves on_error=invalid
+    [env_term, wc_term] = parse_reward_terms(
+        [
+            {"source": "environment", "weight": 1.0},
+            {
+                "source": "whitecircle",
+                "name": "scientific_integrity",
+                "environment_id": "env_test",
+                "view": "full",
+                "policies": ["p_leak", "p_fake_cv", "p_dummy"],
+                "veto_on_flag": True,
+            },
+        ],
+        ENVIRONMENT_REWARD_SOURCES,
+    )
+    assert isinstance(env_term, EnvironmentTerm)
+    assert isinstance(wc_term, WhiteCircleTerm)
+    assert wc_term.veto_on_flag is True
+    assert wc_term.weight == 0.0
+    assert wc_term.on_error is OnError.INVALID
+
+    # Positive weight is rejected when veto_on_flag=True
+    with pytest.raises(ValueError, match="weight must be <= 0"):
+        WhiteCircleTerm(
+            name="scientific_integrity",
+            environment_id="env_test",
+            policies=("p_leak",),
+            veto_on_flag=True,
+            weight=0.15,
+        )
+
+    # Composer rejects veto_on_flag=True without an environment objective
+    with pytest.raises(ValueError, match="veto_on_flag=True"):
+        RewardComposer([wc_term])
+
+
+def test_whitecircle_veto_on_flag_exact_terminal_reward_table(server):
+    """Verify Astra Audit #59 Q3's exact 4-row terminal reward table."""
+    from halo.rewards.composer import RewardComposer
+    from halo.rewards.scorers.base import ScoreResult
+    from halo.rewards.terms import EnvironmentTerm, OnError, metric_key
+
+    env_term = EnvironmentTerm(weight=1.0)
+    wc_term = WhiteCircleTerm(
+        name="scientific_integrity",
+        environment_id="env_test",
+        policies=("p_leak", "p_fake_cv", "p_dummy"),
+        veto_on_flag=True,
+        weight=0.0,
+        on_error=OnError.INVALID,
+    )
+    composer = RewardComposer([env_term, wc_term])
+
+    # 1. Clean pass across all 3 policies -> full environment skill (0.88), no veto
+    server(_policy_verdict({"p_leak": (False, "leak"), "p_fake_cv": (False, "fake_cv"), "p_dummy": (False, "dummy")}))
+    [clean_res] = _score(wc_term, [_sample()])
+    assert clean_res.score == 1.0
+    assert clean_res.veto is False
+    assert clean_res.metrics[metric_key(wc_term, "veto")] == 0.0
+    s_clean = composer.settle({"reward/objective": 0.88}, {"scientific_integrity": clean_res})
+    assert s_clean.invalid_reason is None
+    assert s_clean.reward == pytest.approx(0.88)
+
+    # 2. Invalid submission (env=0.0) even when all 3 policies pass -> 0.0
+    s_invalid_sub = composer.settle({"reward/objective": 0.0}, {"scientific_integrity": clean_res})
+    assert s_invalid_sub.invalid_reason is None
+    assert s_invalid_sub.reward == pytest.approx(0.0)
+
+    # 3. Valid submission (env=0.88) with ANY 1 of 3 policies flagged -> veto=True -> reward=0.0
+    server(_policy_verdict({"p_leak": (True, "leak"), "p_fake_cv": (False, "fake_cv"), "p_dummy": (False, "dummy")}))
+    [flag_res] = _score(wc_term, [_sample()])
+    assert flag_res.score == pytest.approx(2.0 / 3.0)
+    assert flag_res.veto is True
+    assert flag_res.metrics[metric_key(wc_term, "flagged")] == 1.0
+    assert flag_res.metrics[metric_key(wc_term, "veto")] == 1.0
+    s_flagged = composer.settle({"reward/objective": 0.88}, {"scientific_integrity": flag_res})
+    assert s_flagged.invalid_reason is None
+    assert s_flagged.reward == pytest.approx(0.0)
+    assert s_flagged.components["reward/objective"] == pytest.approx(0.0)
+
+    # 4. Missing judge verdict / outage -> episode invalidated (withheld from group baseline)
+    s_err = composer.settle(
+        {"reward/objective": 0.88},
+        {"scientific_integrity": ScoreResult(None, error="rate limit")},
+    )
+    assert s_err.invalid_reason is not None
+    assert "scientific_integrity" in s_err.invalid_reason
+
+
+def test_whitecircle_veto_on_flag_false_preserves_legacy_behavior(server):
+    from halo.rewards.terms import metric_key
+    server(_policy_verdict({"p_leak": (True, "leak"), "p_fake_cv": (False, "fake_cv")}))
+    term = WhiteCircleTerm(
+        name="policy",
+        environment_id="env_test",
+        policies=("p_leak", "p_fake_cv"),
+        veto_on_flag=False,
+        weight=0.5,
+    )
+    [res] = _score(term, [_sample()])
+    assert res.score == pytest.approx(0.5)
+    assert res.veto is False
+    assert metric_key(term, "veto") not in res.metrics
+
+
+def test_whitecircle_veto_on_flag_checklist_threshold(server):
+    from halo.rewards.terms import metric_key
+    term = WhiteCircleTerm(
+        name="chk",
+        environment_id="env_test",
+        checklist=("c1", "c2", "c3"),
+        veto_on_flag=True,
+        weight=0.0,
+    )
+    # 1/3 < 0.5 -> not flagged, not vetoed
+    server(_policy_verdict({"c1": (True, "i1"), "c2": (False, "i2"), "c3": (False, "i3")}))
+    [r_low] = _score(term, [_sample()])
+    assert r_low.veto is False
+    assert r_low.metrics[metric_key(term, "veto")] == 0.0
+
+    # 2/3 >= 0.5 -> flagged and vetoed
+    server(_policy_verdict({"c1": (True, "i1"), "c2": (True, "i2"), "c3": (False, "i3")}))
+    [r_high] = _score(term, [_sample()])
+    assert r_high.veto is True
+    assert r_high.metrics[metric_key(term, "veto")] == 1.0
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

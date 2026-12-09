@@ -481,51 +481,74 @@ def main():
     template_kwargs = probe_template_kwargs(async_config, probe_env)
     prompt_budget = (args.max_prompt_length or 0) + measure_env_prompt_overhead(probe_env, tokenizer, template_kwargs)
     full_trajectory_tokens = prompt_budget + worst_case_generation(async_config, max_turns)
-    verify_context_window(
-        async_config.get_server_urls(),
-        single_turn_tokens=prompt_budget + async_config.rollout_max_tokens,
-        full_trajectory_tokens=full_trajectory_tokens,
-        backend=async_config.rollout_backend,
-        connection_timeout=async_config.rollout_connection_timeout,
-    )
-    verify_turn_deadline(
-        async_config.get_server_urls(),
-        async_config.rollout_max_tokens,
-        async_config.request_timeout,
-        backend=async_config.rollout_backend,
-        connection_timeout=async_config.rollout_connection_timeout,
-    )
-    verify_server_flags(
-        async_config.get_server_urls(),
-        server_requirements(async_config, probe_env, model),
-        backend=async_config.rollout_backend,
-        connection_timeout=async_config.rollout_connection_timeout,
-    )
-    if async_config.rollout_sync_topology == "single_group":
-        verify_group_servers(
+    _ts_startup_offload = None
+    _ts_startup_woken = False
+    if async_config.time_share_rollout_engines:
+        from halo.trainers.grpo.rollout.time_share import (
+            offload_trainer_to_cpu,
+            reload_trainer_to_cuda,
+            sleep_vllm_servers,
+            wake_vllm_servers,
+        )
+        _ts_dev = next((p.device for p in model.parameters() if p.device.type == "cuda"), torch.device("cpu"))
+        _ts_startup_offload = offload_trainer_to_cpu(model, None, _ts_dev)
+        wake_vllm_servers(async_config.get_server_urls(), timeout=async_config.rollout_connection_timeout)
+        _ts_startup_woken = True
+    try:
+        verify_context_window(
             async_config.get_server_urls(),
+            single_turn_tokens=prompt_budget + async_config.rollout_max_tokens,
+            full_trajectory_tokens=full_trajectory_tokens,
             backend=async_config.rollout_backend,
             connection_timeout=async_config.rollout_connection_timeout,
         )
-    verify_served_template(async_config, probe_env, tokenizer)
-    verify_sampler_logprob_reference(
-        async_config.get_server_urls(),
-        temperature=async_config.rollout_temperature,
-        top_p=async_config.rollout_top_p,
-        top_k=async_config.rollout_top_k,
-        min_p=async_config.rollout_min_p,
-        repetition_penalty=async_config.rollout_repetition_penalty,
-        sequence_ratio_active=async_config.build_isr_mask_config().sums_sequence_logratio,
-        backend=async_config.rollout_backend,
-        connection_timeout=async_config.rollout_connection_timeout,
-    )
-    if async_config.isr_engine_reference:
-        verify_engine_prompt_logprobs(
+        verify_turn_deadline(
             async_config.get_server_urls(),
-            tokenizer,
+            async_config.rollout_max_tokens,
+            async_config.request_timeout,
             backend=async_config.rollout_backend,
             connection_timeout=async_config.rollout_connection_timeout,
         )
+        verify_server_flags(
+            async_config.get_server_urls(),
+            server_requirements(async_config, probe_env, model),
+            backend=async_config.rollout_backend,
+            connection_timeout=async_config.rollout_connection_timeout,
+        )
+        if async_config.rollout_sync_topology == "single_group":
+            verify_group_servers(
+                async_config.get_server_urls(),
+                backend=async_config.rollout_backend,
+                connection_timeout=async_config.rollout_connection_timeout,
+            )
+        verify_served_template(async_config, probe_env, tokenizer)
+        verify_sampler_logprob_reference(
+            async_config.get_server_urls(),
+            temperature=async_config.rollout_temperature,
+            top_p=async_config.rollout_top_p,
+            top_k=async_config.rollout_top_k,
+            min_p=async_config.rollout_min_p,
+            repetition_penalty=async_config.rollout_repetition_penalty,
+            sequence_ratio_active=async_config.build_isr_mask_config().sums_sequence_logratio,
+            backend=async_config.rollout_backend,
+            connection_timeout=async_config.rollout_connection_timeout,
+        )
+        if async_config.isr_engine_reference:
+            verify_engine_prompt_logprobs(
+                async_config.get_server_urls(),
+                tokenizer,
+                backend=async_config.rollout_backend,
+                connection_timeout=async_config.rollout_connection_timeout,
+            )
+    finally:
+        if async_config.time_share_rollout_engines:
+            if _ts_startup_woken:
+                sleep_vllm_servers(
+                    async_config.get_server_urls(),
+                    level=async_config.time_share_sleep_level,
+                    timeout=async_config.rollout_connection_timeout,
+                )
+            reload_trainer_to_cuda(model, None, _ts_startup_offload)
 
     verify_backend_on_rank0(
         probe_env.verify_backend, f"Environment backend of environment_type={env_config.environment_type!r}"

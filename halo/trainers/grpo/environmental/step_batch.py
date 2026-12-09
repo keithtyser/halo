@@ -105,6 +105,7 @@ class StepRows:
     logits_to_keep: int
     topk_ids: torch.Tensor | None = None
     topk_logps: torch.Tensor | None = None
+    error_masked: torch.Tensor | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -369,6 +370,14 @@ class StepBatchMixin:
             logits_to_keep=completion_ids.size(1),
             topk_ids=topk_ids,
             topk_logps=topk_logps,
+            error_masked=torch.tensor(
+                (
+                    [f for flags in getattr(self, "_step_error_flags", []) for f in flags]
+                    + [False] * len(rows)
+                )[: len(rows)],
+                dtype=torch.bool,
+                device=device,
+            ),
         )
 
     def _score_step(
@@ -543,7 +552,9 @@ class StepBatchMixin:
         valid = episode_state == 1
         group_rewards, mine = _split_group_values(self, rewards, mode)
         group_valid, _ = _split_group_values(self, valid, mode)
-        maxrl = self.async_config.use_maxrl
+        maxrl = bool(getattr(self.async_config, "use_maxrl", False))
+        tailrl = bool(getattr(self.async_config, "use_tailrl", False))
+        normalizer = "tailrl" if tailrl else ("mean" if maxrl else "std")
         traj_advantages = group_relative_advantages(
             group_rewards,
             num_generations,
@@ -551,10 +562,10 @@ class StepBatchMixin:
             valid_mask=group_valid,
             already_gathered=getattr(self, "_split_train_group", False) and mode == "train",
             std_floor=self.async_config.scale_rewards_std_floor,
-            normalizer="mean" if maxrl else "std",
+            normalizer=normalizer,
         )
         traj_advantages = traj_advantages[mine]
-        if maxrl and mode == "train":
+        if (maxrl or tailrl) and mode == "train":
             zero_mean = maxrl_zero_mean_groups(group_rewards, num_generations, valid_mask=group_valid)
             if getattr(self, "_split_train_group", False) and not is_global_main_process():
                 zero_mean = zero_mean[:0]
@@ -638,6 +649,12 @@ class StepBatchMixin:
         # After every drop: a kept row is one whose tokens reach the normalizer below.
         kept = negative_only & tool_mask.any(dim=1)
         world.fraction("sampling/untrainable_rows_trained_frac", kept.sum(), negative_only.sum())
+        err_mask = getattr(step, "error_masked", None)
+        if err_mask is not None:
+            err_dropped_pos = err_mask & (advantages >= 0)
+            err_kept_neg = err_mask & tool_mask.any(dim=1)
+            world.fraction("sampling/error_masked_dropped_pos_frac", err_dropped_pos.sum(), err_mask.sum())
+            world.fraction("sampling/error_masked_kept_neg_frac", err_kept_neg.sum(), err_mask.sum())
         loss_mask = effective_loss_mask({"completion_mask": completion_mask, "tool_mask": tool_mask})
         num_items_in_batch = gathered_num_items(loss_mask, self.accelerator.gather)
         return completion_mask, tool_mask, loss_mask, num_items_in_batch

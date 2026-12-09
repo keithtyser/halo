@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
+from pathlib import Path
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping
 from functools import partial
@@ -472,6 +473,8 @@ class AdapterSync:
         self._predecessors_retired = False
         # The versions rank 0 has loaded and not retired.
         self._loaded: list[str] = []
+        self.adapter_digests: dict[str, str] = {}
+        self._last_sent_digest: tuple[str, str] | None = None
         # The newest version's load, kept on rank 0 to put it on a server that restarted before the next sync.
         self._newest_load: tuple[str, dict, str] | None = None
 
@@ -502,6 +505,78 @@ class AdapterSync:
         name = f"{ADAPTER_NAME_PREFIX}{self._nonce}-{self._sequence}"
         self._sequence += 1
         self._load_adapter(model, name)
+        self.versions.publish(name)
+        self._retire_unheld(name)
+        self.routes.forget_except(self._tracked_versions())
+
+    def stage_adapter(self, model: torch.nn.Module) -> dict[str, Any]:
+        """COLLECTIVE. Gather the adapter tensors onto host RAM while the trainer still holds CUDA, before
+        offloading the trainer and waking time-shared rollout servers."""
+        if self.base_refusal is None:
+            raise RuntimeError("time_share_rollout_engines requires a frozen launch base (e.g. merged MXFP8 export)")
+        reshard_fsdp2_modules(model)
+        forwarding = is_global_main_process()
+        state = gather_adapter_state(find_peft_model(model), retain=forwarding)
+        experts = gather_expert_lora_adapters(model, retain=forwarding)
+        name = f"{ADAPTER_NAME_PREFIX}{self._nonce}-{self._sequence}"
+        self._sequence += 1
+        staged: dict[str, Any] = {"name": name, "wire": None, "config": None}
+        if forwarding:
+            wire, config = build_engine_adapter(model, self.serving, state, experts)
+            staged["wire"] = wire
+            staged["config"] = config
+        del state, experts
+        return staged
+
+    def publish_staged(self, staged: dict[str, Any]) -> None:
+        """COLLECTIVE. Load a previously staged adapter onto awake rollout servers and retire stale versions."""
+        plan = rank0_verdict(self._plan_launch_base_only, "Adapter probe of awake time-shared rollout servers")
+        self._learn(plan.holdings)
+        if not self._predecessors_retired:
+            self._retire_predecessor_versions()
+            self._predecessors_retired = True
+        name = staged["name"]
+        forwarding = is_global_main_process()
+        guard = DeferredRankFailure(f"Adapter load of {name} onto awake time-shared rollout servers")
+        if forwarding:
+            self._last_sent_digest = None
+            def _load_on_rank0() -> None:
+                wire = staged["wire"]
+                config = staged["config"]
+                if self.adapter_dir is None:
+                    payload = serialize_adapter_tensors(wire)
+                else:
+                    payload = publish_adapter_directory(self.adapter_dir, name, wire, config)
+                try:
+                    self._bound_servers().load(name, config, payload)
+                except BaseException:
+                    self._remove_directories([name])
+                    raise
+                import hashlib as _hashlib
+                import json as _json
+                if self.adapter_dir is not None:
+                    _raw_st = Path(payload, "adapter_model.safetensors").read_bytes()
+                    _cfg_bytes = Path(payload, "adapter_config.json").read_bytes()
+                else:
+                    _raw_st = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
+                    _cfg_bytes = _json.dumps(config).encode("utf-8")
+                _bundle_digest = _hashlib.sha256(_hashlib.sha256(_raw_st).digest() + _cfg_bytes).hexdigest()
+                self._last_sent_digest = (name, _bundle_digest)
+                self._newest_load = (name, config, payload)
+                self._loaded.append(name)
+                logger.info(
+                    f"Loaded time-shared adapter {name} on rollout servers ({len(wire)} tensors, sha256={_bundle_digest[:12]}...)"
+                )
+            guard.run(_load_on_rank0)
+        guard.reject()
+        sent_dig = (
+            self._last_sent_digest[1]
+            if (forwarding and self._last_sent_digest and self._last_sent_digest[0] == name)
+            else None
+        )
+        bcast_dig = broadcast_from_rank0(sent_dig)
+        if bcast_dig:
+            self.adapter_digests[name] = str(bcast_dig)
         self.versions.publish(name)
         self._retire_unheld(name)
         self.routes.forget_except(self._tracked_versions())
@@ -622,9 +697,14 @@ class AdapterSync:
         state = gather_adapter_state(find_peft_model(model), retain=forwarding)
         experts = gather_expert_lora_adapters(model, retain=forwarding)
         if forwarding:
+            self._last_sent_digest = None
             guard.run(partial(self._send, model, name, state, experts))
         del state, experts
         guard.reject()
+        sent_dig = self._last_sent_digest[1] if (forwarding and self._last_sent_digest and self._last_sent_digest[0] == name) else None
+        bcast_dig = broadcast_from_rank0(sent_dig)
+        if bcast_dig:
+            self.adapter_digests[name] = str(bcast_dig)
 
     def _send(
         self, model: torch.nn.Module, name: str, state: dict[str, torch.Tensor], experts: dict[str, torch.Tensor]
@@ -640,9 +720,19 @@ class AdapterSync:
             # The load is all or none, so no server holds the version.
             self._remove_directories([name])
             raise
+        import hashlib as _hashlib
+        import json as _json
+        if self.adapter_dir is not None:
+            _raw_st = Path(payload, "adapter_model.safetensors").read_bytes()
+            _cfg_bytes = Path(payload, "adapter_config.json").read_bytes()
+        else:
+            _raw_st = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
+            _cfg_bytes = _json.dumps(config).encode("utf-8")
+        _bundle_digest = _hashlib.sha256(_hashlib.sha256(_raw_st).digest() + _cfg_bytes).hexdigest()
+        self._last_sent_digest = (name, _bundle_digest)
         self._newest_load = (name, config, payload)
         self._loaded.append(name)
-        logger.info(f"Loaded adapter {name} on the rollout servers ({len(wire)} tensors)")
+        logger.info(f"Loaded adapter {name} on the rollout servers ({len(wire)} tensors, sha256={_bundle_digest[:12]}...)")
 
     def _retire_unheld(self, current: str) -> None:
         """COLLECTIVE. A version leaves once no rank's rollout manager leases it, so the ranks' held sets join first."""

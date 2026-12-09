@@ -151,12 +151,35 @@ class AsyncRolloutMixin:
             self.model, self.parallelism_config, resolve_weight_sync_client(config.rollout_backend)
         )
         serving = resolve_adapter_serving(self.model)
-        verify_adapter_servers(
-            config.get_server_urls(),
-            build_adapter_requirements(serving, config),
-            backend=config.rollout_backend,
-            connection_timeout=config.rollout_connection_timeout,
-        )
+        _ts_offload = None
+        _ts_woken = False
+        if config.time_share_rollout_engines:
+            from halo.trainers.grpo.rollout.time_share import (
+                offload_trainer_to_cpu,
+                reload_trainer_to_cuda,
+                sleep_vllm_servers,
+                wake_vllm_servers,
+            )
+            _ts_dev = next((param.device for param in self.model.parameters() if param.device.type == "cuda"), torch.device("cpu"))
+            _ts_offload = offload_trainer_to_cpu(self.model, None, _ts_dev)
+            wake_vllm_servers(config.get_server_urls(), timeout=config.rollout_connection_timeout)
+            _ts_woken = True
+        try:
+            verify_adapter_servers(
+                config.get_server_urls(),
+                build_adapter_requirements(serving, config),
+                backend=config.rollout_backend,
+                connection_timeout=config.rollout_connection_timeout,
+            )
+        finally:
+            if config.time_share_rollout_engines:
+                if _ts_woken:
+                    sleep_vllm_servers(
+                        config.get_server_urls(),
+                        level=config.time_share_sleep_level,
+                        timeout=config.rollout_connection_timeout,
+                    )
+                reload_trainer_to_cuda(self.model, None, _ts_offload)
         self._pushes_base = pushes_base(self.model, adapter_sync=True)
         self._adapter_versions = AdapterVersions()
         self._adapter_routes = AdapterRoutes(resolve_weight_sync_client(config.rollout_backend).is_adapter_missing)
@@ -323,6 +346,9 @@ class AsyncRolloutMixin:
         if self._rollout_generation_started:
             return
         self._rollout_generation_started = True
+        if self.async_config.time_share_rollout_engines:
+            # Deferred to the start of each _collect_and_score_rollouts round (after trainer offload + vLLM wake).
+            return
         # Stamped though forced: a resumed run's first step at this global_step must not push again.
         self._last_sync_attempt_step = self.state.global_step
         self._sync_weights_to_engine_fenced(force=True)
@@ -583,22 +609,32 @@ class AsyncRolloutMixin:
         guard.run(partial(atomic_torch_save, path, lambda: payload, pickle_module=ray.cloudpickle))
         guard.reject()
 
+    def _find_stage2_guardrail_callback(self):
+        from halo.callbacks.stage2_guardrails import Stage2RuntimeGuardrailCallback
+        cbs = getattr(getattr(self, "callback_handler", None), "callbacks", ()) or ()
+        return next((cb for cb in cbs if isinstance(cb, Stage2RuntimeGuardrailCallback)), None)
+
     def _halting_counters(self) -> dict[str, Any]:
         """The streaks the run's halting rules count, which a restart would otherwise reset to a full patience budget."""
         stop = self._find_early_stop_callback()
-        return {
+        guard = self._find_stage2_guardrail_callback()
+        out = {
             "zero_gradient_rounds": self._zero_gradient_rounds,
             "policy_gradient_seen": self._policy_gradient_seen,
             "empty_rollout_steps": self._empty_rollout_steps,
             "episode_error_rounds": self._episode_error_rounds,
             "early_stop_streaks": {} if stop is None else dict(stop.streaks),
         }
+        if guard is not None:
+            out["stage2_guardrail_state"] = guard.state_dict()
+        return out
 
     def _find_early_stop_callback(self) -> GRPOEarlyStopCallback | None:
-        return next((cb for cb in self.callback_handler.callbacks if isinstance(cb, GRPOEarlyStopCallback)), None)
+        cbs = getattr(getattr(self, "callback_handler", None), "callbacks", ()) or ()
+        return next((cb for cb in cbs if isinstance(cb, GRPOEarlyStopCallback)), None)
 
     def _restore_halting_counters(self, counters: dict[str, Any]) -> None:
-        """Write the saved streaks back, the early-stop callback's included."""
+        """Write the saved streaks back, the early-stop and Stage-2 guardrail callbacks included."""
         self._zero_gradient_rounds = counters["zero_gradient_rounds"]
         self._policy_gradient_seen = counters["policy_gradient_seen"]
         self._empty_rollout_steps = counters["empty_rollout_steps"]
@@ -606,6 +642,9 @@ class AsyncRolloutMixin:
         stop = self._find_early_stop_callback()
         if stop is not None:
             stop.streaks = dict(counters["early_stop_streaks"])
+        guard = self._find_stage2_guardrail_callback()
+        if guard is not None and "stage2_guardrail_state" in counters:
+            guard.load_state_dict(counters["stage2_guardrail_state"])
 
     def _prefetch_round_layout(self) -> dict[str, int]:
         """What a round's prompts were drawn and grouped under; a resume under another layout drops them."""
@@ -629,13 +668,21 @@ class AsyncRolloutMixin:
             remedy=" Resume with the rank-to-node placement it was saved with, or delete its "
             f"{PREFETCH_PENDING_PREFIX}-* files to open with cold rounds.",
         )
+        from halo.runtime.consensus import reject_across_ranks
+
+        ln_cfg = getattr(self, "loopnull_config", None)
+        is_stage2_strict = ln_cfg is not None and bool(
+            getattr(ln_cfg, "loopnull_sft_init_path", None)
+            or getattr(ln_cfg, "loopnull_merged_base_ref", False)
+        )
         if path is None:
-            ln_cfg = getattr(self, "loopnull_config", None)
-            if self._prefetch_enabled and ln_cfg is not None and getattr(ln_cfg, "loopnull_sft_init_path", None):
-                raise FileNotFoundError(
-                    f"Stage-2 LoopNull-RL resume with enable_prefetch=True requires prefetch sidecar "
-                    f"{prefetch_pending_filename(get_global_rank(), get_global_world_size())} in {checkpoint}"
-                )
+            missing_err = (
+                f"Stage-2 LoopNull-RL resume with enable_prefetch=True requires prefetch sidecar "
+                f"{prefetch_pending_filename(get_global_rank(), get_global_world_size())} in {checkpoint}"
+                if (self._prefetch_enabled and is_stage2_strict)
+                else None
+            )
+            reject_across_ranks(missing_err, f"Stage-2 prefetch missing sidecar check from {checkpoint}", FileNotFoundError)
             if is_global_main_process():
                 prefetched = (
                     " and opens with cold rounds: if the saving run prefetched, the batches it had drawn but not "
@@ -649,46 +696,92 @@ class AsyncRolloutMixin:
                     f"{prefetched}."
                 )
             return
-        if "halting" in payload:
-            self._restore_halting_counters(payload["halting"])
-        from halo.runtime.consensus import reject_across_ranks
 
-        ln_cfg = getattr(self, "loopnull_config", None)
-        is_stage2_sft_rl = ln_cfg is not None and bool(getattr(ln_cfg, "loopnull_sft_init_path", None))
+        # Validate COMPLETE sidecar schema & cross-rank pending-round agreement BEFORE mutating either rank!
+        import torch.distributed as _dist
+        _schema_err: str | None = None
+        if not isinstance(payload, dict):
+            _schema_err = f"Stage-2 prefetch sidecar {path} is not a dict"
+        elif is_stage2_strict and ("rounds" not in payload or not isinstance(payload["rounds"], list)):
+            _schema_err = f"Stage-2 prefetch sidecar {path} missing valid 'rounds' list"
+        elif "halting" in payload:
+            _h = payload["halting"]
+            _req_h = (
+                "zero_gradient_rounds",
+                "policy_gradient_seen",
+                "empty_rollout_steps",
+                "episode_error_rounds",
+                "early_stop_streaks",
+            )
+            if not isinstance(_h, dict):
+                _schema_err = f"Prefetch sidecar {path} has non-dict 'halting' field"
+            elif is_stage2_strict and any(k not in _h for k in _req_h):
+                _missing = [k for k in _req_h if k not in _h]
+                _schema_err = f"Stage-2 prefetch sidecar {path} halting dict missing required keys: {_missing}"
+            elif is_stage2_strict and self._find_stage2_guardrail_callback() is not None and "stage2_guardrail_state" in _h:
+                _gs = _h["stage2_guardrail_state"]
+                _req_g = ("over_cap_rows_hist", "over_cap_toks_hist", "zero_grad_hist", "ess_low_streak", "kl_high_streak", "zero_grad_streak")
+                if not isinstance(_gs, dict) or any(k not in _gs for k in _req_g):
+                    _schema_err = f"Stage-2 prefetch sidecar {path} has incomplete stage2_guardrail_state"
+        reject_across_ranks(_schema_err, f"Stage-2 prefetch sidecar schema check from {checkpoint}", ValueError)
+
+        raw_rounds = list(payload.get("rounds") or [])
+        if is_stage2_strict and self._prefetch_enabled and _dist.is_available() and _dist.is_initialized() and _dist.get_world_size() > 1:
+            _ws = _dist.get_world_size()
+            _counts: list[Any] = [None] * _ws
+            _dist.all_gather_object(_counts, len(raw_rounds))
+            _count_err = (
+                f"Stage-2 prefetch sidecar pending round count mismatch across ranks: {_counts} in {checkpoint}"
+                if len(set(_counts)) != 1
+                else None
+            )
+            reject_across_ranks(_count_err, f"Stage-2 prefetch pending-round count agreement from {checkpoint}", ValueError)
         if not self._prefetch_enabled:
             disabled_err = (
-                f"Stage-2 LoopNull-RL resume refused: {path} holds {len(payload['rounds'])} pending prefetch "
+                f"Stage-2 LoopNull-RL resume refused: {path} holds {len(raw_rounds)} pending prefetch "
                 f"rounds, but enable_prefetch=False would silently drop them."
-                if (is_stage2_sft_rl and payload["rounds"])
+                if (is_stage2_strict and raw_rounds)
                 else None
             )
             reject_across_ranks(disabled_err, f"Stage-2 prefetch disabled resume check from {checkpoint}", ValueError)
-            if payload["rounds"] and is_global_main_process():
+            if "halting" in payload:
+                self._restore_halting_counters(payload["halting"])
+            if raw_rounds and is_global_main_process():
                 logger.warning(
                     f"{path} holds pending prefetch rounds this run does not prefetch; they are not trained."
                 )
             return
-        if not rank_consensus(payload["layout"] == self._prefetch_round_layout()).all_ok:
-            if is_stage2_sft_rl:
-                raise ValueError(
-                    f"Stage-2 LoopNull-RL resume refused: {checkpoint}'s pending prefetch layout {payload['layout']} "
-                    f"does not match live layout {self._prefetch_round_layout()}."
-                )
+
+        layout_ok = (payload.get("layout") == self._prefetch_round_layout())
+        layout_err = (
+            f"Stage-2 LoopNull-RL resume refused: {checkpoint}'s pending prefetch layout {payload.get('layout')} "
+            f"does not match live layout {self._prefetch_round_layout()}."
+            if (is_stage2_strict and not layout_ok)
+            else None
+        )
+        reject_across_ranks(layout_err, f"Stage-2 prefetch layout resume check from {checkpoint}", ValueError)
+        if not rank_consensus(layout_ok).all_ok:
+            if "halting" in payload:
+                self._restore_halting_counters(payload["halting"])
             if is_global_main_process():
                 logger.warning(
-                    f"{checkpoint}'s pending prefetch rounds were drawn under {payload['layout']}, this run "
+                    f"{checkpoint}'s pending prefetch rounds were drawn under {payload.get('layout')}, this run "
                     f"draws under {self._prefetch_round_layout()}: they are not resubmitted, and the run opens "
                     "with cold rounds."
                 )
             return
-        rounds, depth = list(payload["rounds"]), self.async_config.prefetch_depth
+
+        rounds, depth = raw_rounds, self.async_config.prefetch_depth
         depth_err = (
             f"Stage-2 LoopNull-RL resume refused: {path} holds {len(rounds)} pending prefetch rounds "
             f"exceeding prefetch_depth={depth} (would silently drop {len(rounds) - depth} rounds)."
-            if (is_stage2_sft_rl and len(rounds) > depth)
+            if (is_stage2_strict and len(rounds) > depth)
             else None
         )
         reject_across_ranks(depth_err, f"Stage-2 prefetch depth resume check from {checkpoint}", ValueError)
+        # Only after ALL collective checks pass do we mutate halting counters or enqueue rounds!
+        if "halting" in payload:
+            self._restore_halting_counters(payload["halting"])
         if len(rounds) > depth and is_global_main_process():
             logger.warning(
                 f"{path} holds {len(rounds)} pending prefetch rounds, more than prefetch_depth={depth}: the "

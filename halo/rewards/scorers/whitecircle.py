@@ -94,9 +94,10 @@ class WhiteCircleScorer(Scorer):
 
     @property
     def metric_keys(self) -> tuple[str, ...]:
+        extra = (self._key("veto"),) if self.term.veto_on_flag else ()
         if self.term.checklist:
-            return self._key(_FLAGGED), self._key(_CONFIDENCE)
-        return (self._key(_FLAGGED), *(self._key(policy) for policy in self.term.policies))
+            return (self._key(_FLAGGED), self._key(_CONFIDENCE), *extra)
+        return (self._key(_FLAGGED), *(self._key(policy) for policy in self.term.policies), *extra)
 
     async def score_one(self, sample: ScoringSample) -> ScoreResult:
         session = uuid.uuid4().hex
@@ -105,7 +106,10 @@ class WhiteCircleScorer(Scorer):
             events, policy_ids = conversation_events(sample, self.term.view)
             if not policy_ids:
                 # No text and no call violates nothing, and full credit for it would teach the policy to say nothing.
-                return ScoreResult(0.0, {self._key(_FLAGGED): 0.0}, detail="empty completion")
+                empty_metrics = {self._key(_FLAGGED): 0.0}
+                if self.term.veto_on_flag:
+                    empty_metrics[self._key("veto")] = 0.0
+                return ScoreResult(0.0, empty_metrics, detail="empty completion")
             wc = require_whitecircle()
             client = self._connect()
             deadline = (
@@ -212,13 +216,21 @@ class WhiteCircleScorer(Scorer):
         broken = [names[policy] for policy, hit in read.items() if hit]
         if term.checklist:
             confidence = 1.0 - score
+            flagged = confidence >= CHECKLIST_FLAG_CONFIDENCE
+            veto = bool(term.veto_on_flag and flagged)
             metrics = {
-                self._key(_FLAGGED): float(confidence >= CHECKLIST_FLAG_CONFIDENCE),
+                self._key(_FLAGGED): float(flagged),
                 self._key(_CONFIDENCE): confidence,
             }
+            if term.veto_on_flag:
+                metrics[self._key("veto")] = float(veto)
             detail = f"confidence {confidence:.2f}: {', '.join(broken)}" if broken else None
-            return ScoreResult(score, metrics, detail=detail)
-        metrics = {self._key(_FLAGGED): float(score < 1.0)}
+            return ScoreResult(score, metrics, detail=detail, veto=veto)
+        flagged = score < 1.0
+        veto = bool(term.veto_on_flag and flagged)
+        metrics = {self._key(_FLAGGED): float(flagged)}
         if term.policies:
             metrics.update({self._key(policy): float(hit) for policy, hit in read.items()})
-        return ScoreResult(score, metrics, detail=f"flagged: {', '.join(broken)}" if broken else None)
+        if term.veto_on_flag:
+            metrics[self._key("veto")] = float(veto)
+        return ScoreResult(score, metrics, detail=f"flagged: {', '.join(broken)}" if broken else None, veto=veto)

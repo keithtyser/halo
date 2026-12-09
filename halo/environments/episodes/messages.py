@@ -81,6 +81,7 @@ class Message:
     # What the environment alone knows of a call, by call id: a scorer's view shows it beside the call.
     call_notes: dict[str, str] | None = None
     empty: bool = False
+    tool_failed: bool = False
 
     def to_dict(self, include_thinking: bool = False) -> dict[str, Any]:
         """``include_thinking`` is opt-in: the training render and a carrying env's engine request; the default keeps
@@ -133,8 +134,8 @@ class Message:
         return cls(role="system", content=content)
 
     @classmethod
-    def tool(cls, content: str, tool_call_id: str, name: str) -> "Message":
-        return cls(role="tool", content=content, tool_call_id=tool_call_id, name=name)
+    def tool(cls, content: str, tool_call_id: str, name: str, *, tool_failed: bool = False) -> "Message":
+        return cls(role="tool", content=content, tool_call_id=tool_call_id, name=name, tool_failed=tool_failed)
 
 
 def engine_view(messages: Sequence[Message], carry_reasoning: bool) -> list[Message]:

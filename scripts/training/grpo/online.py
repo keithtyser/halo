@@ -290,6 +290,8 @@ def main():
         drop_degenerate_groups=args.drop_degenerate_groups,
         scale_rewards_std_floor=args.scale_rewards_std_floor,
         use_maxrl=args.use_maxrl,
+        use_tailrl=args.use_tailrl,
+        mask_positive_error_turns=args.mask_positive_error_turns,
         balance_token_mass=args.balance_token_mass,
         early_stop=args.build_early_stop_config(),
         use_chunked_grpo_logprobs=args.use_chunked_grpo_logprobs,

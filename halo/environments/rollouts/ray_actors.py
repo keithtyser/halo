@@ -607,6 +607,9 @@ class RolloutManager:
                         result = await self._play_leased(prompt, ctx, config, adapter)
                         if result.trajectory is not None:
                             result.trajectory.info["behavior_model"] = config.model_name
+                            _dig_map = getattr(self, "_adapter_digests", None)
+                            if adapter is not None and isinstance(_dig_map, dict) and adapter in _dig_map:
+                                result.trajectory.info["behavior_adapter_digest"] = _dig_map[adapter]
                         results[idx] = result
                 except Exception as e:
                     self._log_failure(idx, e)

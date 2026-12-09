@@ -115,12 +115,19 @@ def validate_unique_names(what: str, names: list[str]) -> None:
 
 
 def reject_veto_judges(terms: Sequence["RewardTerm"], *, where: str) -> None:
-    """Refuse a veto judge (one listing ``checks``) where there is no environment objective to gate."""
+    """Refuse a veto judge (one listing ``checks``) or vetoing White Circle term where there is no environment
+    objective to gate."""
     vetoes = [term.name for term in terms if isinstance(term, JudgeTerm) and term.is_veto]
     if vetoes:
         raise ValueError(
             f"judge term(s) {vetoes} list 'checks' (a veto judge), which gates an environment objective; "
             f"{where} has none, so list 'requirements' instead"
+        )
+    wc_vetoes = [term.name for term in terms if isinstance(term, WhiteCircleTerm) and term.veto_on_flag]
+    if wc_vetoes:
+        raise ValueError(
+            f"whitecircle term(s) {wc_vetoes} set 'veto_on_flag=True', which gates an environment objective; "
+            f"{where} has none"
         )
 
 
@@ -448,6 +455,7 @@ class WhiteCircleTerm(ScoredTerm):
     policies: tuple[str, ...] = ()
     checklist: tuple[str, ...] = ()
     region: WhiteCircleRegion = WhiteCircleRegion.US
+    veto_on_flag: bool = False
     max_retries: int = 4
     request_timeout: float = 30.0
     max_concurrency: int = 8
@@ -467,7 +475,20 @@ class WhiteCircleTerm(ScoredTerm):
         if self.policies and self.checklist:
             raise ValueError(f"{owner}: list policies or a checklist, not both")
         _coerce_enum(self, "region", WhiteCircleRegion)
+        require_bool(owner, veto_on_flag=self.veto_on_flag)
+        if self.veto_on_flag and self.weight > 0:
+            raise ValueError(
+                f"{owner}: veto_on_flag=True gates an environment objective and never adds positive reward — "
+                f"weight must be <= 0 (0 gates without extra penalty), got {self.weight}"
+            )
         require_int(owner, ge=0, max_retries=self.max_retries)
+
+    @classmethod
+    def from_config(cls, spec: Mapping[str, Any]) -> Self:
+        spec = dict(spec)
+        if spec.get("veto_on_flag"):
+            spec.setdefault("weight", 0.0)
+        return super().from_config(spec)
 
 
 def sources_of(*term_types: type[RewardTerm]) -> dict[str, type[RewardTerm]]:

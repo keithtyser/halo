@@ -86,8 +86,10 @@ class DistributedOnlineGRPOTrainer(
     _rollout_backend = VLLM_BACKEND
     # Whether the first weight push has been checked against the trainer's own log-probs (``verify_first_push_parity``).
     first_push_verified: bool = False
-    # MaxRL advantages; off unless ``_adopt_advantage_hooks`` reads ``use_maxrl``.
+    # MaxRL / TailRL advantages; off unless ``_adopt_advantage_hooks`` reads them.
     _use_maxrl: bool = False
+    _use_tailrl: bool = False
+    _mask_positive_error_turns: bool = False
 
     def __init__(self, *args, **kwargs):
         self._use_chunked_grpo_logprobs = kwargs.pop("use_chunked_grpo_logprobs", False)
@@ -153,6 +155,10 @@ class DistributedOnlineGRPOTrainer(
         self._drop_degenerate_groups: bool = kwargs.pop("drop_degenerate_groups", False)
         self._scale_rewards_std_floor: float = kwargs.pop("scale_rewards_std_floor", 0.0)
         self._use_maxrl: bool = kwargs.pop("use_maxrl", False)
+        self._use_tailrl: bool = kwargs.pop("use_tailrl", False)
+        self._mask_positive_error_turns: bool = kwargs.pop("mask_positive_error_turns", False)
+        if self._mask_positive_error_turns:
+            raise ValueError("mask_positive_error_turns is only supported in environmental multi-turn GRPO trainers.")
         self._balance_token_mass: bool = kwargs.pop("balance_token_mass", False)
 
     def _reject_conflicting_advantage_hooks(self, grpo_args) -> None:
@@ -166,6 +172,7 @@ class DistributedOnlineGRPOTrainer(
             balance_token_mass=self._balance_token_mass,
             recomputes_from_gathered_rewards=self._recomputes_from_gathered_rewards,
             use_maxrl=self._use_maxrl,
+            use_tailrl=self._use_tailrl,
         )
 
     @staticmethod
@@ -244,6 +251,7 @@ class DistributedOnlineGRPOTrainer(
             or self._drop_degenerate_groups
             or self._scale_rewards_std_floor > 0
             or self._use_maxrl
+            or getattr(self, "_use_tailrl", False)
         )
 
     def _generate_and_score_completions(
@@ -330,27 +338,28 @@ class DistributedOnlineGRPOTrainer(
         self._install_advantages(result, advantages_full, "scale_rewards_std_floor")
 
     def _apply_maxrl_advantages(self, result: dict[str, torch.Tensor | Any]) -> None:
-        """Replace advantages with MaxRL's, divided by the group mean, on the full gathered set; TRL has no mean
-        divisor. Every rank holds the same gathered set, so the non-negative check agrees. Train mode only."""
-        if not self._use_maxrl:
+        """Replace advantages with MaxRL or TailRL on the full gathered set; TRL has neither estimator.
+        Every rank holds the same gathered set, so the non-negative check agrees. Train mode only."""
+        if not (self._use_maxrl or getattr(self, "_use_tailrl", False)):
             return
         gathered = self._gathered_rewards()
         if gathered is None:
             return
         rewards, unscorable = gathered
         valid = ~unscorable
+        normalizer = "tailrl" if getattr(self, "_use_tailrl", False) else "mean"
         advantages_full = group_relative_advantages(
             rewards.float(),
             self.num_generations,
             self.args.scale_rewards,
             valid_mask=valid,
             already_gathered=True,
-            normalizer="mean",
+            normalizer=normalizer,
         )
         advantages_full = advantages_full.masked_fill(unscorable, 0.0)  # match TRL's unscorable handling
         zero_mean = maxrl_zero_mean_groups(rewards.float(), self.num_generations, valid_mask=valid)
         self._metrics["train"][MAXRL_ZERO_MEAN_GROUP_FRAC_KEY].append(zero_mean.float().mean().item())
-        self._install_advantages(result, advantages_full, "use_maxrl")
+        self._install_advantages(result, advantages_full, "use_tailrl" if getattr(self, "_use_tailrl", False) else "use_maxrl")
 
     def _apply_degenerate_group_drop(self, result: dict[str, torch.Tensor | Any]) -> None:
         """Mask all-equal-reward groups out of the loss: their advantage is 0, but their tokens would inflate the DAPO

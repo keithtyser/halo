@@ -1,3 +1,4 @@
+import math
 """Environmental GRPO rollouts as training rows: one whole-trajectory render with the assistant spans located in
 it, or under ``train_on_sampled_tokens`` one row per assistant turn over the engine's own ids."""
 
@@ -114,26 +115,50 @@ class TrajectoryTokenizeMixin:
 
     def _tokenize_step_rows(self, rollout_results: list[RolloutResult]) -> list[list[TurnRow]]:
         self._rows_over_cap = 0
-        per_trajectory = [
-            self._tokenize_trajectory_turns(result)
-            if self.async_config.train_on_sampled_tokens
-            else single_trajectory_row(self._tokenize_trajectory(result))
-            for result in rollout_results
-        ]
+        self._tokens_over_cap = 0
+        self._step_untrainable_rows = 0
+        self._step_error_masked_rows = 0
+        self._step_overlap_rows = 0
+        self._step_error_flags: list[list[bool]] = []
+        per_trajectory: list[list[TurnRow]] = []
+        for result in rollout_results:
+            self._traj_error_flags: list[bool] = []
+            if self.async_config.train_on_sampled_tokens:
+                rows_i = self._tokenize_trajectory_turns(result)
+            else:
+                rows_i = single_trajectory_row(self._tokenize_trajectory(result))
+            flags_i = self._traj_error_flags if len(self._traj_error_flags) == len(rows_i) else [False] * len(rows_i)
+            per_trajectory.append(rows_i)
+            self._step_error_flags.append(flags_i)
         untrainable_turns = sum(
             m.role == "assistant" and m.untrainable
             for r in rollout_results
             if r.trajectory
             for m in r.trajectory.messages
         )
-        tagged_rows = sum(row.negative_only for rows in per_trajectory for row in rows)
+        untrainable_rows = self._step_untrainable_rows
+        error_masked_rows = self._step_error_masked_rows
+        overlap_rows = self._step_overlap_rows
+        all_rows = sum(len(rows) for rows in per_trajectory)
         self._world_metrics.fraction(
-            UNTRAINABLE_TURNS_ROWLESS_FRAC_KEY, untrainable_turns - tagged_rows, untrainable_turns
+            UNTRAINABLE_TURNS_ROWLESS_FRAC_KEY, max(0, untrainable_turns - untrainable_rows), untrainable_turns
         )
+        self._world_metrics.fraction("sampling/error_masked_rows_frac", error_masked_rows, all_rows)
+        self._world_metrics.fraction("sampling/error_masked_untrainable_overlap_frac", overlap_rows, error_masked_rows)
         if self.async_config.max_train_row_tokens is not None:
             trainable_rows = sum(bool(row.loss_mask.any()) for rows in per_trajectory for row in rows)
+            trainable_tokens = sum(int(row.loss_mask.sum().item()) for rows in per_trajectory for row in rows)
             self._world_metrics.fraction(
                 "sampling/rows_over_cap_frac", self._rows_over_cap, self._rows_over_cap + trainable_rows
+            )
+            self._world_metrics.fraction(
+                "sampling/rows_over_cap_tokens_frac", self._tokens_over_cap, self._tokens_over_cap + trainable_tokens
+            )
+            self._last_over_cap_local = (
+                int(self._rows_over_cap),
+                int(self._rows_over_cap + trainable_rows),
+                int(self._tokens_over_cap),
+                int(self._tokens_over_cap + trainable_tokens),
             )
         return per_trajectory
 
@@ -145,6 +170,7 @@ class TrajectoryTokenizeMixin:
         if not traj or not any(m.role == "assistant" for m in traj.messages):
             return single_trajectory_row(self._tokenize_trajectory(result))
         messages = traj.messages
+        strict_error_mask = bool(getattr(self.async_config, "mask_positive_error_turns", False))
         # One always-trained turn without captured ids falls the whole trajectory back rather than silently
         # dropping it (an empty capture is a zero-token turn, not a missing one), unless the view rewrites earlier
         # turns, where no whole-trajectory render is what the engine saw.
@@ -155,11 +181,16 @@ class TrajectoryTokenizeMixin:
                 else "SGLang needs no server flag for this — the ids are requested per call, so a "
                 "rollout that returned none usually means the engine errored or was killed mid-turn."
             )
-            if self._rollout_env.rewrites_history_in_view:
+            if self._rollout_env.rewrites_history_in_view or strict_error_mask:
+                why = (
+                    "mask_positive_error_turns is enabled, so falling back to a single whole-trajectory render "
+                    "would drop per-turn negative_only masking and reward failed tool turns"
+                    if strict_error_mask
+                    else "the environment's view rewrites earlier turns, so no render of the whole trajectory matches what the engine saw"
+                )
                 self._invalidate_unrenderable_episode(
                     result,
-                    "a turn came back without sampled token ids, and the environment's view rewrites earlier turns, "
-                    f"so no render of the whole trajectory matches what the engine saw. {remedy}",
+                    f"a turn came back without sampled token ids, and {why}. {remedy}",
                 )
                 return single_trajectory_row(self._masked_trajectory_tensors())
             warn_once(
@@ -179,6 +210,33 @@ class TrajectoryTokenizeMixin:
             if m.role != "assistant" or not m.token_ids:
                 continue
             # Engine prompt ids first: a client re-render drifts on effort steering, tool schemas and channels.
+            if strict_error_mask and m.untrainable:
+                lp_ok = (
+                    not getattr(self, "_is_correction", False)
+                    or (
+                        m.token_logprobs is not None
+                        and len(m.token_logprobs) == len(m.token_ids)
+                        and all(math.isfinite(float(x)) for x in m.token_logprobs)
+                    )
+                )
+                if (not m.prompt_token_ids) or (not lp_ok):
+                    self._step_dropped_unaligned_untrainable = getattr(self, "_step_dropped_unaligned_untrainable", 0) + 1
+                    continue
+            if strict_error_mask and not m.untrainable:
+                if not m.prompt_token_ids:
+                    self._invalidate_unrenderable_episode(
+                        result,
+                        "mask_positive_error_turns requires engine prompt_token_ids on every trainable assistant turn.",
+                    )
+                    return single_trajectory_row(self._masked_trajectory_tensors())
+                if getattr(self, "_is_correction", False) and (
+                    not m.token_logprobs or len(m.token_logprobs) != len(m.token_ids)
+                ):
+                    self._invalidate_unrenderable_episode(
+                        result,
+                        "mask_positive_error_turns with IS correction requires aligned token_logprobs on every trainable assistant turn.",
+                    )
+                    return single_trajectory_row(self._masked_trajectory_tensors())
             if m.prompt_token_ids:
                 prompt_ids = list(m.prompt_token_ids)
             else:
@@ -204,10 +262,23 @@ class TrajectoryTokenizeMixin:
                 len(m.token_ids),
                 "a template re-render drift",
             ):
-                rows.append(self._sampled_turn_row(m, prompt_ids))
+                err_turn = (
+                    bool(getattr(self.async_config, "mask_positive_error_turns", False))
+                    and _assistant_turn_had_tool_failure(messages, idx)
+                )
+                is_untr = bool(m.untrainable)
+                if is_untr:
+                    self._step_untrainable_rows = getattr(self, "_step_untrainable_rows", 0) + 1
+                if err_turn:
+                    self._step_error_masked_rows = getattr(self, "_step_error_masked_rows", 0) + 1
+                if is_untr and err_turn:
+                    self._step_overlap_rows = getattr(self, "_step_overlap_rows", 0) + 1
+                if hasattr(self, "_traj_error_flags"):
+                    self._traj_error_flags.append(bool(err_turn))
+                rows.append(self._sampled_turn_row(m, prompt_ids, force_negative_only=err_turn))
         return rows or single_trajectory_row(self._masked_trajectory_tensors())
 
-    def _sampled_turn_row(self, message, prompt_ids: list[int]) -> TurnRow:
+    def _sampled_turn_row(self, message, prompt_ids: list[int], *, force_negative_only: bool = False) -> TurnRow:
         """All ids trained, with sampling log-probs where the engine returned one per id and routing under
         ``routing_replay='rollout'`` (a malformed payload recorded, so the raise stays rank-uniform)."""
         completion = list(message.token_ids)
@@ -229,7 +300,7 @@ class TrajectoryTokenizeMixin:
                 torch.tensor(logprobs, dtype=torch.float32) if logprobs and len(logprobs) == len(completion) else None
             ),
             turn_routing=turn_routing,
-            negative_only=message.untrainable,
+            negative_only=bool(message.untrainable or force_negative_only),
             candidates=message.candidates,
         )
 
@@ -332,6 +403,7 @@ class TrajectoryTokenizeMixin:
         cap = self.async_config.max_train_row_tokens
         if cap is not None and row_len > cap:
             self._rows_over_cap += 1
+            self._tokens_over_cap = getattr(self, "_tokens_over_cap", 0) + completion_len
             return False
         return True
 
@@ -352,3 +424,27 @@ class TrajectoryTokenizeMixin:
             torch.tensor([completion_token], dtype=torch.long),
             torch.tensor([0], dtype=torch.long),
         )
+
+
+def _assistant_turn_had_tool_failure(messages: Sequence, asst_idx: int) -> bool:
+    """True iff any executed tool observation matched to this assistant turn carries tool_failed=True.
+    Joins by tool_call_id when the assistant turn recorded tool_calls; falls back to positional scan otherwise."""
+    asst_msg = messages[asst_idx]
+    call_ids: set[str] = set()
+    for tc in getattr(asst_msg, "tool_calls", None) or ():
+        if isinstance(tc, dict) and tc.get("id"):
+            call_ids.add(str(tc["id"]))
+        elif hasattr(tc, "id") and getattr(tc, "id"):
+            call_ids.add(str(getattr(tc, "id")))
+    for nxt in messages[asst_idx + 1 :]:
+        if nxt.role == "assistant":
+            break
+        if nxt.role != "tool":
+            continue
+        if call_ids:
+            tid = getattr(nxt, "tool_call_id", None)
+            if tid is not None and str(tid) not in call_ids:
+                continue
+        if bool(getattr(nxt, "tool_failed", False)):
+            return True
+    return False

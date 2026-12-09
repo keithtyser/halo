@@ -89,6 +89,264 @@ class RolloutMetricsMixin:
         self._logs["extra"][REWARD_DETAILS_KEY].extend(
             _episode_info_json(r.trajectory, REWARD_DETAILS_KEY) for r in rollout_results
         )
+        if self._save_completions and mode == "train":
+            self._append_mlr_archive(rollout_results, rewards, advantages)
+
+    def _append_mlr_archive(
+        self,
+        rollout_results: list[RolloutResult],
+        rewards: torch.Tensor,
+        advantages: torch.Tensor,
+    ) -> None:
+        """Append-only structured trajectory archive for exact Maximum Likelihood Replay (arXiv:2611.33102).
+        Writes one JSONL shard per rank & process branch so retries and cold restarts never overwrite prior attempts.
+        Does NOT mark the step committed until `_commit_pending_mlr_step()` is invoked after optimizer success."""
+        import hashlib as _hashlib
+        import json as _json
+        import os as _os
+        import time as _time
+        import uuid as _uuid
+
+        out_dir = getattr(getattr(self, "args", None), "output_dir", None)
+        if not out_dir:
+            return
+        rank = int(getattr(getattr(self, "accelerator", None), "process_index", 0))
+        if not getattr(self, "_mlr_run_id", None):
+            # Shared branch ID across ranks (broadcast via torch.distributed if initialized, else local UUID)
+            branch_id = _os.environ.get("HALO_MLR_BRANCH_ID")
+            if not branch_id:
+                cand = f"{int(_time.time())}_{_uuid.uuid4().hex[:8]}"
+                try:
+                    import torch.distributed as _dist
+                    if _dist.is_available() and _dist.is_initialized():
+                        box = [cand if rank == 0 else None]
+                        _dist.broadcast_object_list(box, src=0)
+                        branch_id = str(box[0])
+                    else:
+                        branch_id = cand
+                except Exception:
+                    branch_id = cand
+            self._mlr_branch_id = branch_id
+            self._mlr_run_id = f"{branch_id}_r{rank}"
+            self._mlr_gen_seq = 0
+            self._mlr_adapter_digest_cache: dict[str, str | None] = {}
+
+        arch_dir = _os.path.join(out_dir, "mlr_archive")
+        _os.makedirs(arch_dir, exist_ok=True)
+        shard_path = _os.path.join(arch_dir, f"rank{rank}_branch{self._mlr_branch_id}.jsonl")
+        step = int(getattr(getattr(self, "state", None), "global_step", 0))
+        raw_parent = getattr(self, "_resolved_resume_checkpoint", None)
+        if not isinstance(raw_parent, str) or not raw_parent:
+            cfg_res = getattr(getattr(self, "args", None), "resume_from_checkpoint", None)
+            raw_parent = cfg_res if isinstance(cfg_res, str) and cfg_res else None
+        parent_ckpt = raw_parent
+
+        tok = getattr(self, "_tokenizer", None) or getattr(self, "processing_class", None)
+        tok_name = str(getattr(tok, "name_or_path", "") or "")
+        tmpl = getattr(tok, "chat_template", None)
+        tmpl_sha = _hashlib.sha256(str(tmpl).encode("utf-8")).hexdigest() if tmpl else None
+
+        acfg = getattr(self, "async_config", None) or getattr(self, "_async_rollout_config", None)
+        adapter_dir = getattr(acfg, "rollout_adapter_dir", None)
+        sampling_meta = {
+            "temperature": getattr(acfg, "rollout_temperature", None),
+            "top_p": getattr(acfg, "rollout_top_p", None),
+            "max_tokens": getattr(acfg, "rollout_max_tokens", None),
+            "max_episode_tokens": getattr(acfg, "rollout_max_episode_tokens", None),
+            "max_train_row_tokens": getattr(acfg, "max_train_row_tokens", None),
+        }
+
+        sync_digests = getattr(getattr(self, "_adapter_sync", None), "adapter_digests", None) or {}
+        def _behavior_digest(bm: str | None, info_dig: str | None = None) -> str | None:
+            if isinstance(info_dig, str) and len(info_dig) == 64:
+                if bm:
+                    self._mlr_adapter_digest_cache[bm] = info_dig
+                return info_dig
+            if not bm:
+                return None
+            cached = self._mlr_adapter_digest_cache.get(bm)
+            if isinstance(cached, str) and len(cached) == 64:
+                return cached
+            if bm in sync_digests and isinstance(sync_digests[bm], str) and len(sync_digests[bm]) == 64:
+                self._mlr_adapter_digest_cache[bm] = sync_digests[bm]
+                return sync_digests[bm]
+            if adapter_dir and str(bm).startswith("halo-adapter-"):
+                st_p = _os.path.join(str(adapter_dir), str(bm), "adapter_model.safetensors")
+                cfg_p = _os.path.join(str(adapter_dir), str(bm), "adapter_config.json")
+                if _os.path.isfile(st_p) and _os.path.isfile(cfg_p):
+                    with open(st_p, "rb") as sf, open(cfg_p, "rb") as cf:
+                        dig = _hashlib.sha256(_hashlib.sha256(sf.read()).digest() + cf.read()).hexdigest()
+                    self._mlr_adapter_digest_cache[bm] = dig
+                    return dig
+            # NEVER cache failed (None) lookups!
+            return None
+
+        rew_list = rewards.detach().float().cpu().tolist()
+        adv_list = advantages.detach().float().cpu().tolist()
+        seq_start = self._mlr_gen_seq + 1
+        data_rows_seen: list[int | None] = []
+        sibling_slots_seen: list[int | None] = []
+        behavior_models_seen: list[str | None] = []
+        behavior_digests_seen: list[str | None] = []
+        with open(shard_path, "a", encoding="utf-8") as fh:
+            for idx, (r, rew, adv) in enumerate(zip(rollout_results, rew_list, adv_list)):
+                self._mlr_gen_seq += 1
+                traj = getattr(r, "trajectory", None)
+                info = dict(traj.info) if traj is not None and isinstance(getattr(traj, "info", None), dict) else {}
+                ctx = getattr(r, "context", None)
+                ctx_dict = ctx if isinstance(ctx, dict) else {}
+                seed_val = info.get("seed") if info.get("seed") is not None else ctx_dict.get("seed")
+                tier_val = info.get("tier") if info.get("tier") is not None else ctx_dict.get("tier")
+                bm = info.get("behavior_model")
+                bm_dig = _behavior_digest(bm, info.get("behavior_adapter_digest"))
+                msgs = []
+                if traj is not None:
+                    for m in traj.messages:
+                        d = m.to_dict(include_thinking=True)
+                        d["tool_failed"] = bool(getattr(m, "tool_failed", False))
+                        d["untrainable"] = bool(getattr(m, "untrainable", False))
+                        if m.prompt_token_ids is not None:
+                            d["prompt_token_ids"] = list(m.prompt_token_ids)
+                        if m.token_ids is not None:
+                            d["token_ids"] = list(m.token_ids)
+                        if m.token_logprobs is not None:
+                            d["token_logprobs"] = list(m.token_logprobs)
+                        msgs.append(d)
+                data_rows_seen.append(info.get("data_row"))
+                sibling_slots_seen.append(info.get("sibling_slot"))
+                behavior_models_seen.append(bm)
+                behavior_digests_seen.append(bm_dig)
+                rec = {
+                    "branch_id": self._mlr_branch_id,
+                    "run_id": self._mlr_run_id,
+                    "parent_checkpoint": str(parent_ckpt) if parent_ckpt else None,
+                    "rank": rank,
+                    "step": step,
+                    "generation_order": self._mlr_gen_seq,
+                    "slot_in_batch": idx,
+                    "study_step": info.get("study_step"),
+                    "data_row": info.get("data_row"),
+                    "sibling_slot": info.get("sibling_slot"),
+                    "ml_task_id": info.get("ml_task_id"),
+                    "seed": seed_val,
+                    "tier": tier_val,
+                    "behavior_model": bm,
+                    "behavior_adapter_digest": bm_dig,
+                    "reward": float(rew),
+                    "advantage": float(adv),
+                    "reward_components": info.get(REWARD_COMPONENTS_KEY),
+                    "reward_details": info.get(REWARD_DETAILS_KEY),
+                    "reward_errors": info.get("reward_errors"),
+                    "valid": bool(getattr(r, "counts_toward_baseline", True)),
+                    "truncated": bool(getattr(traj, "truncated", False)) if traj is not None else False,
+                    "error": getattr(r, "error", None),
+                    "tokenizer_name": tok_name,
+                    "chat_template_sha256": tmpl_sha,
+                    "sampling": sampling_meta,
+                    "messages": msgs,
+                }
+                fh.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+            fh.flush()
+            _os.fsync(fh.fileno())
+
+        self._pending_mlr_commit = {
+            "branch_id": self._mlr_branch_id,
+            "run_id": self._mlr_run_id,
+            "parent_checkpoint": str(parent_ckpt) if parent_ckpt else None,
+            "rank": rank,
+            "prep_step": step,
+            "shard": _os.path.basename(shard_path),
+            "n_rows": len(rollout_results),
+            "gen_seq_range": [seq_start, self._mlr_gen_seq],
+            "data_rows": data_rows_seen,
+            "sibling_slots": sibling_slots_seen,
+            "behavior_models": behavior_models_seen,
+            "behavior_adapter_digests": behavior_digests_seen,
+        }
+
+    def _commit_pending_mlr_step(
+        self,
+        *,
+        committed_global_step: int | None = None,
+        optimizer_applied: bool = True,
+    ) -> bool:
+        """Persist a durable canonical commit marker ONLY AFTER an APPLIED optimizer update agrees across ranks
+        and every served `halo-adapter-*` carries a valid 64-hex bundle digest."""
+        import json as _json
+        import os as _os
+        import re as _re
+        import time as _time
+        import torch.distributed as _dist
+        from halo.runtime.consensus import rank_consensus as _rank_consensus
+
+        pending = getattr(self, "_pending_mlr_commit", None)
+        self._pending_mlr_commit = None
+        out_dir = getattr(getattr(self, "args", None), "output_dir", None)
+
+        has_pending = isinstance(pending, dict) and bool(out_dir)
+        digests_ok = True
+        if has_pending:
+            bms = pending.get("behavior_models") or []
+            digs = pending.get("behavior_adapter_digests") or [None] * len(bms)
+            for bm, dig in zip(bms, digs):
+                if isinstance(bm, str) and bm.startswith("halo-adapter-"):
+                    if not (isinstance(dig, str) and bool(_re.fullmatch(r"[0-9a-f]{64}", dig))):
+                        digests_ok = False
+                        break
+
+        local_ok = bool(optimizer_applied and has_pending and digests_ok)
+        if not _rank_consensus(local_ok).all_ok:
+            if has_pending and not digests_ok:
+                logger.error(
+                    "MLR canonical commit refused at step %s: served halo-adapter missing valid 64-hex digest (%s).",
+                    committed_global_step,
+                    pending.get("behavior_models"),
+                )
+            return False
+
+        step_num = (
+            int(committed_global_step)
+            if committed_global_step is not None
+            else int(getattr(getattr(self, "state", None), "global_step", pending["prep_step"] + 1))
+        )
+        if _dist.is_available() and _dist.is_initialized() and _dist.get_world_size() > 1:
+            ws = _dist.get_world_size()
+            summary = {
+                "branch_id": pending.get("branch_id"),
+                "step": step_num,
+                "slots": [s for s in (pending.get("sibling_slots") or []) if s is not None],
+            }
+            gathered: list[Any] = [None] * ws
+            _dist.all_gather_object(gathered, summary)
+            branches = {g["branch_id"] for g in gathered}
+            steps = {g["step"] for g in gathered}
+            all_slots = [s for g in gathered for s in g["slots"]]
+            expected_group = int(getattr(self, "num_generations", 0) or 0)
+            slots_ok = (len(all_slots) == len(set(all_slots))) and (
+                expected_group <= 0 or not all_slots or len(all_slots) == expected_group
+            )
+            if len(branches) != 1 or len(steps) != 1 or not slots_ok:
+                logger.error(
+                    "MLR canonical commit refused at step %s: cross-rank metadata mismatch (branches=%s, steps=%s, slots=%s).",
+                    step_num,
+                    branches,
+                    steps,
+                    all_slots,
+                )
+                return False
+
+        rank = int(pending["rank"])
+        arch_dir = _os.path.join(out_dir, "mlr_archive")
+        _os.makedirs(arch_dir, exist_ok=True)
+        idx_path = _os.path.join(arch_dir, f"committed_steps_rank{rank}.jsonl")
+        rec = dict(pending)
+        rec["committed_global_step"] = step_num
+        rec["committed_at_ts"] = _time.time()
+        with open(idx_path, "a", encoding="utf-8") as ifh:
+            ifh.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+            ifh.flush()
+            _os.fsync(ifh.fileno())
+        return True
 
     @staticmethod
     def _render_trajectory_for_log(trajectory: "Trajectory | None") -> str:
