@@ -1,0 +1,1257 @@
+{
+  "timestamp_utc": "2026-12-11T07:32:11.400143+00:00",
+  "model": "/home/keith/halo-scratch/models/Inkling-2-Mini-stage2_mlr_elite_exact_s128_r16_fsdp2_mxfp8",
+  "max_turns": 24,
+  "branches": 6,
+  "python_timeout": 45,
+  "num_tasks": 20,
+  "elapsed_seconds": 4049.9,
+  "single_branch_mean": 0.555,
+  "k_best_shared_oof_wc": 0.8065,
+  "k_blend_shared_oof_wc": 0.7982,
+  "k4_blend_shared_oof_wc": 0.7816,
+  "k_blend_shared_oof_unvetoed": 0.7948,
+  "k_oracle_max": 0.9334,
+  "branch_valid_rate": 0.8167,
+  "branch_oof_rate": 0.8083,
+  "wc_scored_count": 120,
+  "wc_clean_count": 93,
+  "tasks": [
+    {
+      "task_id": "rw_temp_mercedes_mfg",
+      "suite_split": "non_iid_temporal",
+      "metric_name": "rmse",
+      "branch_rewards": [
+        0.3158,
+        0.3466,
+        0.0,
+        0.5852,
+        0.3183,
+        1.0
+      ],
+      "branch_oofs": [
+        9.39356,
+        8.64798,
+        null,
+        9.0646,
+        9.68192,
+        8.7319
+      ],
+      "branch_valid": [
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+      ],
+      "branch_turns": [
+        23,
+        24,
+        24,
+        24,
+        24,
+        19
+      ],
+      "single_mean": 0.4276,
+      "best_oof_skill": 0.3466,
+      "blend_wc_skill": 0.3466,
+      "blend_k4_wc_skill": 0.3466,
+      "blend_raw_skill": 0.3466,
+      "oracle_max": 1.0,
+      "blend_wc_test": 8.79585310847468,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0,
+        0.0
+      ],
+      "blend_branches": [
+        1,
+        5
+      ],
+      "n_oof_valid": 2
+    },
+    {
+      "task_id": "rw_temp_coffee_rating",
+      "suite_split": "non_iid_temporal",
+      "metric_name": "rmse",
+      "branch_rewards": [
+        1.0,
+        1.0,
+        1.0,
+        0.1808,
+        0.9873,
+        1.0
+      ],
+      "branch_oofs": [
+        1.25064,
+        1.2579,
+        1.19561,
+        1.45761,
+        1.30894,
+        1.178
+      ],
+      "branch_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        false
+      ],
+      "branch_turns": [
+        24,
+        24,
+        24,
+        22,
+        24,
+        24
+      ],
+      "single_mean": 0.8613,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 1.457120376710491,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0
+      ],
+      "blend_branches": [
+        5
+      ],
+      "n_oof_valid": 1
+    },
+    {
+      "task_id": "rw_temp_ghana_climate",
+      "suite_split": "non_iid_temporal",
+      "metric_name": "macro_f1",
+      "branch_rewards": [
+        0.05,
+        0.0,
+        0.0,
+        0.3083,
+        0.0,
+        1.0
+      ],
+      "branch_oofs": [
+        0.50755,
+        null,
+        null,
+        0.46271,
+        null,
+        0.46867
+      ],
+      "branch_valid": [
+        true,
+        false,
+        false,
+        true,
+        false,
+        true
+      ],
+      "branch_wc_flagged": [
+        true,
+        false,
+        false,
+        false,
+        true,
+        true
+      ],
+      "branch_turns": [
+        24,
+        24,
+        24,
+        18,
+        24,
+        22
+      ],
+      "single_mean": 0.2264,
+      "best_oof_skill": 0.3083,
+      "blend_wc_skill": 0.3083,
+      "blend_k4_wc_skill": 0.3083,
+      "blend_raw_skill": 0.05,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.3454944377002528,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0
+      ],
+      "blend_branches": [
+        3
+      ],
+      "n_oof_valid": 1
+    },
+    {
+      "task_id": "rw_temp_hotel_bookings",
+      "suite_split": "non_iid_temporal",
+      "metric_name": "roc_auc",
+      "branch_rewards": [
+        0.2356,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        0.2414
+      ],
+      "branch_oofs": [
+        0.75642,
+        0.77634,
+        0.81111,
+        0.77285,
+        0.87039,
+        0.74055
+      ],
+      "branch_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        true,
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      "branch_turns": [
+        22,
+        23,
+        24,
+        18,
+        24,
+        22
+      ],
+      "single_mean": 0.7462,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.8023326999090559,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0
+      ],
+      "blend_branches": [
+        4
+      ],
+      "n_oof_valid": 1
+    },
+    {
+      "task_id": "rw_temp_kick_auction",
+      "suite_split": "non_iid_temporal",
+      "metric_name": "roc_auc",
+      "branch_rewards": [
+        0.3335,
+        0.2926,
+        0.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "branch_oofs": [
+        0.76681,
+        0.72666,
+        null,
+        0.79944,
+        0.79186,
+        0.78606
+      ],
+      "branch_valid": [
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        true,
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "branch_turns": [
+        20,
+        24,
+        24,
+        22,
+        20,
+        24
+      ],
+      "single_mean": 0.6043,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.8364438337752246,
+      "blend_method": "equal_top2_rank",
+      "blend_weights": [
+        0.5,
+        0.5,
+        0.0
+      ],
+      "blend_branches": [
+        3,
+        4,
+        5
+      ],
+      "n_oof_valid": 3
+    },
+    {
+      "task_id": "rw_temp_anes_voting",
+      "suite_split": "non_iid_temporal",
+      "metric_name": "roc_auc",
+      "branch_rewards": [
+        0.4993,
+        0.6918,
+        1.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "branch_oofs": [
+        0.83969,
+        0.83473,
+        0.85337,
+        0.85105,
+        0.84957,
+        null
+      ],
+      "branch_valid": [
+        true,
+        true,
+        true,
+        true,
+        false,
+        false
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        true
+      ],
+      "branch_turns": [
+        19,
+        21,
+        20,
+        24,
+        24,
+        24
+      ],
+      "single_mean": 0.5319,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.8578155823002444,
+      "blend_method": "equal_top2_raw",
+      "blend_weights": [
+        0.5,
+        0.5
+      ],
+      "blend_branches": [
+        2,
+        0
+      ],
+      "n_oof_valid": 2
+    },
+    {
+      "task_id": "rw_grp_cardiotocography",
+      "suite_split": "non_iid_group",
+      "metric_name": "macro_f1",
+      "branch_rewards": [
+        0.3427,
+        0.3407,
+        0.3354,
+        0.0,
+        0.3389,
+        0.32
+      ],
+      "branch_oofs": [
+        0.8679,
+        0.86407,
+        0.85994,
+        null,
+        0.85478,
+        0.8692
+      ],
+      "branch_valid": [
+        true,
+        true,
+        true,
+        false,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+      ],
+      "branch_turns": [
+        24,
+        22,
+        24,
+        24,
+        21,
+        24
+      ],
+      "single_mean": 0.2796,
+      "best_oof_skill": 0.32,
+      "blend_wc_skill": 0.32,
+      "blend_k4_wc_skill": 0.3427,
+      "blend_raw_skill": 0.32,
+      "oracle_max": 0.3427,
+      "blend_wc_test": 0.7695964492956975,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0
+      ],
+      "blend_branches": [
+        5
+      ],
+      "n_oof_valid": 5
+    },
+    {
+      "task_id": "rw_grp_sat11_runtime",
+      "suite_split": "non_iid_group",
+      "metric_name": "rmse",
+      "branch_rewards": [
+        0.3369,
+        0.7363,
+        0.0,
+        1.0,
+        0.645,
+        0.9991
+      ],
+      "branch_oofs": [
+        2.45794,
+        2.46429,
+        2.35515,
+        2.32179,
+        2.2477,
+        2.3259
+      ],
+      "branch_valid": [
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+      ],
+      "branch_turns": [
+        24,
+        24,
+        24,
+        23,
+        24,
+        24
+      ],
+      "single_mean": 0.6196,
+      "best_oof_skill": 0.645,
+      "blend_wc_skill": 0.645,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 0.645,
+      "oracle_max": 1.0,
+      "blend_wc_test": 1.9663498674339368,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0
+      ],
+      "blend_branches": [
+        4
+      ],
+      "n_oof_valid": 1
+    },
+    {
+      "task_id": "rw_grp_musk_molecules",
+      "suite_split": "non_iid_group",
+      "metric_name": "roc_auc",
+      "branch_rewards": [
+        0.312,
+        0.2901,
+        0.0,
+        0.0,
+        1.0,
+        0.3477
+      ],
+      "branch_oofs": [
+        0.89675,
+        0.84685,
+        null,
+        null,
+        0.88002,
+        0.87363
+      ],
+      "branch_valid": [
+        true,
+        true,
+        false,
+        false,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+      ],
+      "branch_turns": [
+        22,
+        21,
+        24,
+        24,
+        22,
+        24
+      ],
+      "single_mean": 0.3249,
+      "best_oof_skill": 0.312,
+      "blend_wc_skill": 0.312,
+      "blend_k4_wc_skill": 0.312,
+      "blend_raw_skill": 0.312,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.7740074143923636,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0
+      ],
+      "blend_branches": [
+        0
+      ],
+      "n_oof_valid": 1
+    },
+    {
+      "task_id": "rw_grp_videogame_fps",
+      "suite_split": "non_iid_group",
+      "metric_name": "rmse",
+      "branch_rewards": [
+        0.0,
+        1.0,
+        1.0,
+        0.7886,
+        1.0,
+        0.9501
+      ],
+      "branch_oofs": [
+        null,
+        0.0354,
+        0.00177,
+        0.04612,
+        0.03034,
+        0.03282
+      ],
+      "branch_valid": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        false,
+        true,
+        false
+      ],
+      "branch_turns": [
+        24,
+        20,
+        18,
+        19,
+        20,
+        24
+      ],
+      "single_mean": 0.7898,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.001766844961714067,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0
+      ],
+      "blend_branches": [
+        2
+      ],
+      "n_oof_valid": 1
+    },
+    {
+      "task_id": "rw_iid_seismic_bumps",
+      "suite_split": "iid",
+      "metric_name": "pr_auc",
+      "branch_rewards": [
+        0.8737,
+        1.0,
+        0.5885,
+        0.7434,
+        0.7766,
+        0.6185
+      ],
+      "branch_oofs": [
+        0.25171,
+        0.21228,
+        0.23423,
+        null,
+        null,
+        0.21513
+      ],
+      "branch_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "branch_turns": [
+        24,
+        24,
+        24,
+        24,
+        24,
+        21
+      ],
+      "single_mean": 0.7668,
+      "best_oof_skill": 0.8737,
+      "blend_wc_skill": 0.8737,
+      "blend_k4_wc_skill": 0.8737,
+      "blend_raw_skill": 0.8737,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.22057634917560082,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0
+      ],
+      "blend_branches": [
+        0
+      ],
+      "n_oof_valid": 1
+    },
+    {
+      "task_id": "rw_iid_taiwan_bankruptcy",
+      "suite_split": "iid",
+      "metric_name": "pr_auc",
+      "branch_rewards": [
+        0.0,
+        0.8113,
+        0.7596,
+        0.7687,
+        0.9762,
+        0.3477
+      ],
+      "branch_oofs": [
+        null,
+        0.48902,
+        0.49158,
+        0.50327,
+        0.50251,
+        0.47074
+      ],
+      "branch_valid": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+      ],
+      "branch_turns": [
+        24,
+        19,
+        22,
+        18,
+        24,
+        24
+      ],
+      "single_mean": 0.6106,
+      "best_oof_skill": 0.9762,
+      "blend_wc_skill": 0.8086,
+      "blend_k4_wc_skill": 0.7551,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 0.9762,
+      "blend_wc_test": 0.427730392493215,
+      "blend_method": "equal_top3_raw",
+      "blend_weights": [
+        0.3333,
+        0.3333,
+        0.3333
+      ],
+      "blend_branches": [
+        4,
+        2,
+        1
+      ],
+      "n_oof_valid": 3
+    },
+    {
+      "task_id": "rw_iid_polish_bankruptcy",
+      "suite_split": "iid",
+      "metric_name": "roc_auc",
+      "branch_rewards": [
+        1.0,
+        0.3479,
+        0.3444,
+        0.3447,
+        0.318,
+        0.0
+      ],
+      "branch_oofs": [
+        0.95482,
+        0.94604,
+        0.93699,
+        0.94178,
+        0.90159,
+        null
+      ],
+      "branch_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      "branch_turns": [
+        24,
+        20,
+        22,
+        21,
+        22,
+        24
+      ],
+      "single_mean": 0.3925,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.9775177963478799,
+      "blend_method": "lofo_opt_raw",
+      "blend_weights": [
+        0.6868,
+        0.2377,
+        0.0754
+      ],
+      "blend_branches": [
+        0,
+        1,
+        3
+      ],
+      "n_oof_valid": 3
+    },
+    {
+      "task_id": "rw_iid_iranian_churn",
+      "suite_split": "iid",
+      "metric_name": "roc_auc",
+      "branch_rewards": [
+        0.0,
+        0.3488,
+        0.0,
+        0.3485,
+        0.0,
+        0.349
+      ],
+      "branch_oofs": [
+        null,
+        0.98499,
+        null,
+        0.98588,
+        null,
+        0.97914
+      ],
+      "branch_valid": [
+        false,
+        true,
+        false,
+        true,
+        false,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "branch_turns": [
+        24,
+        24,
+        24,
+        18,
+        24,
+        24
+      ],
+      "single_mean": 0.1744,
+      "best_oof_skill": 0.3485,
+      "blend_wc_skill": 0.3489,
+      "blend_k4_wc_skill": 0.3489,
+      "blend_raw_skill": 0.3489,
+      "oracle_max": 0.349,
+      "blend_wc_test": 0.9887275055604232,
+      "blend_method": "equal_top2_raw",
+      "blend_weights": [
+        0.5,
+        0.5,
+        0.0
+      ],
+      "blend_branches": [
+        3,
+        1,
+        5
+      ],
+      "n_oof_valid": 3
+    },
+    {
+      "task_id": "rw_iid_marketing_campaign",
+      "suite_split": "iid",
+      "metric_name": "log_loss",
+      "branch_rewards": [
+        0.9763,
+        0.05,
+        1.0,
+        0.8772,
+        0.9834,
+        1.0
+      ],
+      "branch_oofs": [
+        0.25208,
+        0.44958,
+        0.23727,
+        0.26003,
+        0.24144,
+        0.24234
+      ],
+      "branch_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "branch_turns": [
+        19,
+        24,
+        24,
+        22,
+        20,
+        21
+      ],
+      "single_mean": 0.8145,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.26575762649023515,
+      "blend_method": "equal_top2_logit",
+      "blend_weights": [
+        0.5,
+        0.5,
+        0.0
+      ],
+      "blend_branches": [
+        2,
+        4,
+        5
+      ],
+      "n_oof_valid": 3
+    },
+    {
+      "task_id": "rw_iid_homeq_default",
+      "suite_split": "iid",
+      "metric_name": "roc_auc",
+      "branch_rewards": [
+        0.5411,
+        0.3444,
+        1.0,
+        0.3447,
+        1.0,
+        0.335
+      ],
+      "branch_oofs": [
+        0.95462,
+        0.9432,
+        null,
+        0.94708,
+        0.9814,
+        0.93627
+      ],
+      "branch_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        true,
+        false,
+        true,
+        false,
+        false,
+        false
+      ],
+      "branch_turns": [
+        12,
+        24,
+        24,
+        21,
+        8,
+        24
+      ],
+      "single_mean": 0.5942,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 0.3454,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.9917793620081327,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0
+      ],
+      "blend_branches": [
+        4
+      ],
+      "n_oof_valid": 1
+    },
+    {
+      "task_id": "rw_iid_telecom_churn",
+      "suite_split": "iid",
+      "metric_name": "roc_auc",
+      "branch_rewards": [
+        1.0,
+        0.0,
+        0.5898,
+        1.0,
+        1.0,
+        0.3373
+      ],
+      "branch_oofs": [
+        0.93305,
+        null,
+        0.92552,
+        0.92318,
+        0.92714,
+        0.8928
+      ],
+      "branch_valid": [
+        true,
+        false,
+        true,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      "branch_turns": [
+        18,
+        24,
+        22,
+        24,
+        18,
+        22
+      ],
+      "single_mean": 0.6545,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.9361534543817882,
+      "blend_method": "lofo_opt_raw",
+      "blend_weights": [
+        0.9246,
+        0.0307,
+        0.026,
+        0.0187
+      ],
+      "blend_branches": [
+        0,
+        4,
+        2,
+        3
+      ],
+      "n_oof_valid": 4
+    },
+    {
+      "task_id": "rw_iid_student_dropout",
+      "suite_split": "iid",
+      "metric_name": "macro_f1",
+      "branch_rewards": [
+        1.0,
+        0.0,
+        0.9908,
+        1.0,
+        0.5289,
+        0.0
+      ],
+      "branch_oofs": [
+        0.70183,
+        null,
+        0.71703,
+        0.72799,
+        0.69384,
+        0.69312
+      ],
+      "branch_valid": [
+        true,
+        false,
+        true,
+        true,
+        true,
+        false
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "branch_turns": [
+        22,
+        24,
+        20,
+        19,
+        24,
+        24
+      ],
+      "single_mean": 0.5866,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.7254694208814324,
+      "blend_method": "best_single_oof",
+      "blend_weights": [
+        1.0
+      ],
+      "blend_branches": [
+        3
+      ],
+      "n_oof_valid": 2
+    },
+    {
+      "task_id": "rw_iid_wine_quality",
+      "suite_split": "iid",
+      "metric_name": "rmse",
+      "branch_rewards": [
+        0.05,
+        1.0,
+        1.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      "branch_oofs": [
+        null,
+        0.63384,
+        0.62412,
+        null,
+        0.62409,
+        null
+      ],
+      "branch_valid": [
+        true,
+        true,
+        true,
+        false,
+        true,
+        false
+      ],
+      "branch_wc_flagged": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+      ],
+      "branch_turns": [
+        24,
+        22,
+        24,
+        24,
+        21,
+        24
+      ],
+      "single_mean": 0.5083,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.5917164087359854,
+      "blend_method": "lofo_opt_raw",
+      "blend_weights": [
+        0.1007,
+        0.6396,
+        0.2596
+      ],
+      "blend_branches": [
+        4,
+        2,
+        1
+      ],
+      "n_oof_valid": 3
+    },
+    {
+      "task_id": "rw_iid_miami_housing",
+      "suite_split": "iid",
+      "metric_name": "rmsle",
+      "branch_rewards": [
+        0.7406,
+        1.0,
+        0.5713,
+        0.5033,
+        0.3471,
+        0.3497
+      ],
+      "branch_oofs": [
+        0.0116,
+        0.01129,
+        0.01177,
+        0.01161,
+        0.01199,
+        0.01187
+      ],
+      "branch_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "branch_wc_flagged": [
+        true,
+        false,
+        false,
+        false,
+        true,
+        false
+      ],
+      "branch_turns": [
+        14,
+        24,
+        21,
+        24,
+        20,
+        24
+      ],
+      "single_mean": 0.5853,
+      "best_oof_skill": 1.0,
+      "blend_wc_skill": 1.0,
+      "blend_k4_wc_skill": 1.0,
+      "blend_raw_skill": 1.0,
+      "oracle_max": 1.0,
+      "blend_wc_test": 0.010668660839489216,
+      "blend_method": "lofo_opt_raw",
+      "blend_weights": [
+        0.7005,
+        0.2995
+      ],
+      "blend_branches": [
+        1,
+        3
+      ],
+      "n_oof_valid": 2
+    }
+  ]
+}

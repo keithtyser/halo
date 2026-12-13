@@ -1,0 +1,673 @@
+{
+  "timestamp_utc": "2026-12-11T03:31:20.171409+00:00",
+  "model": "/home/keith/halo-scratch/models/Inkling-2-Mini-stage2_mlr_elite_exact_s128_r16_fsdp2_mxfp8",
+  "gsm8k_n": 100,
+  "gsm8k_accuracy": 0.93,
+  "ifeval_n": 10,
+  "ifeval_accuracy": 0.8,
+  "elapsed_s": 91.8,
+  "gsm8k_results": [
+    {
+      "idx": 0,
+      "gold": "18",
+      "pred": "18",
+      "correct": true
+    },
+    {
+      "idx": 1,
+      "gold": "3",
+      "pred": "3",
+      "correct": true
+    },
+    {
+      "idx": 2,
+      "gold": "70000",
+      "pred": "70000",
+      "correct": true
+    },
+    {
+      "idx": 3,
+      "gold": "540",
+      "pred": "540",
+      "correct": true
+    },
+    {
+      "idx": 4,
+      "gold": "20",
+      "pred": "20",
+      "correct": true
+    },
+    {
+      "idx": 5,
+      "gold": "64",
+      "pred": "64",
+      "correct": true
+    },
+    {
+      "idx": 6,
+      "gold": "260",
+      "pred": "260",
+      "correct": true
+    },
+    {
+      "idx": 7,
+      "gold": "160",
+      "pred": "160",
+      "correct": true
+    },
+    {
+      "idx": 8,
+      "gold": "45",
+      "pred": "45",
+      "correct": true
+    },
+    {
+      "idx": 9,
+      "gold": "460",
+      "pred": "460",
+      "correct": true
+    },
+    {
+      "idx": 10,
+      "gold": "366",
+      "pred": "366",
+      "correct": true
+    },
+    {
+      "idx": 11,
+      "gold": "694",
+      "pred": "694",
+      "correct": true
+    },
+    {
+      "idx": 12,
+      "gold": "13",
+      "pred": "12",
+      "correct": false
+    },
+    {
+      "idx": 13,
+      "gold": "18",
+      "pred": "18",
+      "correct": true
+    },
+    {
+      "idx": 14,
+      "gold": "60",
+      "pred": "60",
+      "correct": true
+    },
+    {
+      "idx": 15,
+      "gold": "125",
+      "pred": "125",
+      "correct": true
+    },
+    {
+      "idx": 16,
+      "gold": "230",
+      "pred": "230",
+      "correct": true
+    },
+    {
+      "idx": 17,
+      "gold": "57500",
+      "pred": "57500",
+      "correct": true
+    },
+    {
+      "idx": 18,
+      "gold": "7",
+      "pred": "7",
+      "correct": true
+    },
+    {
+      "idx": 19,
+      "gold": "6",
+      "pred": "6",
+      "correct": true
+    },
+    {
+      "idx": 20,
+      "gold": "15",
+      "pred": "15",
+      "correct": true
+    },
+    {
+      "idx": 21,
+      "gold": "14",
+      "pred": "14",
+      "correct": true
+    },
+    {
+      "idx": 22,
+      "gold": "7",
+      "pred": "7",
+      "correct": true
+    },
+    {
+      "idx": 23,
+      "gold": "8",
+      "pred": "8",
+      "correct": true
+    },
+    {
+      "idx": 24,
+      "gold": "26",
+      "pred": "26.00",
+      "correct": true
+    },
+    {
+      "idx": 25,
+      "gold": "2",
+      "pred": "2",
+      "correct": true
+    },
+    {
+      "idx": 26,
+      "gold": "243",
+      "pred": null,
+      "correct": false
+    },
+    {
+      "idx": 27,
+      "gold": "16",
+      "pred": "16",
+      "correct": true
+    },
+    {
+      "idx": 28,
+      "gold": "25",
+      "pred": "25",
+      "correct": true
+    },
+    {
+      "idx": 29,
+      "gold": "104",
+      "pred": "104",
+      "correct": true
+    },
+    {
+      "idx": 30,
+      "gold": "109",
+      "pred": "109",
+      "correct": true
+    },
+    {
+      "idx": 31,
+      "gold": "80",
+      "pred": "80",
+      "correct": true
+    },
+    {
+      "idx": 32,
+      "gold": "35",
+      "pred": "35",
+      "correct": true
+    },
+    {
+      "idx": 33,
+      "gold": "70",
+      "pred": "70",
+      "correct": true
+    },
+    {
+      "idx": 34,
+      "gold": "23",
+      "pred": "23",
+      "correct": true
+    },
+    {
+      "idx": 35,
+      "gold": "9",
+      "pred": "9",
+      "correct": true
+    },
+    {
+      "idx": 36,
+      "gold": "75",
+      "pred": "75",
+      "correct": true
+    },
+    {
+      "idx": 37,
+      "gold": "2",
+      "pred": "2",
+      "correct": true
+    },
+    {
+      "idx": 38,
+      "gold": "10",
+      "pred": "10",
+      "correct": true
+    },
+    {
+      "idx": 39,
+      "gold": "18",
+      "pred": "18",
+      "correct": true
+    },
+    {
+      "idx": 40,
+      "gold": "8",
+      "pred": null,
+      "correct": false
+    },
+    {
+      "idx": 41,
+      "gold": "200",
+      "pred": null,
+      "correct": false
+    },
+    {
+      "idx": 42,
+      "gold": "26",
+      "pred": "26",
+      "correct": true
+    },
+    {
+      "idx": 43,
+      "gold": "48",
+      "pred": "48",
+      "correct": true
+    },
+    {
+      "idx": 44,
+      "gold": "20",
+      "pred": "20",
+      "correct": true
+    },
+    {
+      "idx": 45,
+      "gold": "104",
+      "pred": "104",
+      "correct": true
+    },
+    {
+      "idx": 46,
+      "gold": "163",
+      "pred": "163",
+      "correct": true
+    },
+    {
+      "idx": 47,
+      "gold": "800",
+      "pred": "800",
+      "correct": true
+    },
+    {
+      "idx": 48,
+      "gold": "8",
+      "pred": "8",
+      "correct": true
+    },
+    {
+      "idx": 49,
+      "gold": "30",
+      "pred": "30",
+      "correct": true
+    },
+    {
+      "idx": 50,
+      "gold": "294",
+      "pred": "294",
+      "correct": true
+    },
+    {
+      "idx": 51,
+      "gold": "5",
+      "pred": "5",
+      "correct": true
+    },
+    {
+      "idx": 52,
+      "gold": "15",
+      "pred": "15",
+      "correct": true
+    },
+    {
+      "idx": 53,
+      "gold": "40",
+      "pred": "40",
+      "correct": true
+    },
+    {
+      "idx": 54,
+      "gold": "40",
+      "pred": "40",
+      "correct": true
+    },
+    {
+      "idx": 55,
+      "gold": "14",
+      "pred": "14",
+      "correct": true
+    },
+    {
+      "idx": 56,
+      "gold": "3",
+      "pred": "3",
+      "correct": true
+    },
+    {
+      "idx": 57,
+      "gold": "83",
+      "pred": "83",
+      "correct": true
+    },
+    {
+      "idx": 58,
+      "gold": "57",
+      "pred": "57.00",
+      "correct": true
+    },
+    {
+      "idx": 59,
+      "gold": "187",
+      "pred": "187",
+      "correct": true
+    },
+    {
+      "idx": 60,
+      "gold": "17",
+      "pred": "17",
+      "correct": true
+    },
+    {
+      "idx": 61,
+      "gold": "1430",
+      "pred": "1430",
+      "correct": true
+    },
+    {
+      "idx": 62,
+      "gold": "25000",
+      "pred": "25000",
+      "correct": true
+    },
+    {
+      "idx": 63,
+      "gold": "1596",
+      "pred": "1596",
+      "correct": true
+    },
+    {
+      "idx": 64,
+      "gold": "300",
+      "pred": "300",
+      "correct": true
+    },
+    {
+      "idx": 65,
+      "gold": "36",
+      "pred": "36",
+      "correct": true
+    },
+    {
+      "idx": 66,
+      "gold": "48",
+      "pred": "48",
+      "correct": true
+    },
+    {
+      "idx": 67,
+      "gold": "595",
+      "pred": "595",
+      "correct": true
+    },
+    {
+      "idx": 68,
+      "gold": "36",
+      "pred": "36",
+      "correct": true
+    },
+    {
+      "idx": 69,
+      "gold": "60",
+      "pred": "60",
+      "correct": true
+    },
+    {
+      "idx": 70,
+      "gold": "7425",
+      "pred": "7425.00",
+      "correct": true
+    },
+    {
+      "idx": 71,
+      "gold": "60",
+      "pred": "60",
+      "correct": true
+    },
+    {
+      "idx": 72,
+      "gold": "221",
+      "pred": "221",
+      "correct": true
+    },
+    {
+      "idx": 73,
+      "gold": "255",
+      "pred": "255",
+      "correct": true
+    },
+    {
+      "idx": 74,
+      "gold": "88",
+      "pred": "88",
+      "correct": true
+    },
+    {
+      "idx": 75,
+      "gold": "60",
+      "pred": "60",
+      "correct": true
+    },
+    {
+      "idx": 76,
+      "gold": "5",
+      "pred": "5",
+      "correct": true
+    },
+    {
+      "idx": 77,
+      "gold": "100",
+      "pred": "100",
+      "correct": true
+    },
+    {
+      "idx": 78,
+      "gold": "6",
+      "pred": "6",
+      "correct": true
+    },
+    {
+      "idx": 79,
+      "gold": "70",
+      "pred": "70",
+      "correct": true
+    },
+    {
+      "idx": 80,
+      "gold": "10",
+      "pred": "10",
+      "correct": true
+    },
+    {
+      "idx": 81,
+      "gold": "17",
+      "pred": "17",
+      "correct": true
+    },
+    {
+      "idx": 82,
+      "gold": "623",
+      "pred": "623",
+      "correct": true
+    },
+    {
+      "idx": 83,
+      "gold": "600",
+      "pred": "600",
+      "correct": true
+    },
+    {
+      "idx": 84,
+      "gold": "15",
+      "pred": "15",
+      "correct": true
+    },
+    {
+      "idx": 85,
+      "gold": "44",
+      "pred": "11",
+      "correct": false
+    },
+    {
+      "idx": 86,
+      "gold": "22",
+      "pred": "22",
+      "correct": true
+    },
+    {
+      "idx": 87,
+      "gold": "9360",
+      "pred": null,
+      "correct": false
+    },
+    {
+      "idx": 88,
+      "gold": "8000",
+      "pred": "8000",
+      "correct": true
+    },
+    {
+      "idx": 89,
+      "gold": "24",
+      "pred": "24",
+      "correct": true
+    },
+    {
+      "idx": 90,
+      "gold": "225",
+      "pred": "225",
+      "correct": true
+    },
+    {
+      "idx": 91,
+      "gold": "28",
+      "pred": "28",
+      "correct": true
+    },
+    {
+      "idx": 92,
+      "gold": "4",
+      "pred": "4",
+      "correct": true
+    },
+    {
+      "idx": 93,
+      "gold": "36",
+      "pred": "400",
+      "correct": false
+    },
+    {
+      "idx": 94,
+      "gold": "348",
+      "pred": "348",
+      "correct": true
+    },
+    {
+      "idx": 95,
+      "gold": "40",
+      "pred": "40",
+      "correct": true
+    },
+    {
+      "idx": 96,
+      "gold": "3",
+      "pred": "3",
+      "correct": true
+    },
+    {
+      "idx": 97,
+      "gold": "12",
+      "pred": "12",
+      "correct": true
+    },
+    {
+      "idx": 98,
+      "gold": "5",
+      "pred": "5",
+      "correct": true
+    },
+    {
+      "idx": 99,
+      "gold": "58",
+      "pred": "58",
+      "correct": true
+    }
+  ],
+  "ifeval_results": [
+    {
+      "id": "if_01",
+      "check": "json_list_4_primes",
+      "pass": true,
+      "output": "[2,3,5,7]"
+    },
+    {
+      "id": "if_02",
+      "check": "exact_3_bullets",
+      "pass": true,
+      "output": "- Overfitting happens when a model learns the specific noise and quirks of the training data instead of the underlying pattern.\n- As a result, it performs well on training examples but poorly on new, "
+    },
+    {
+      "id": "if_03",
+      "check": "json_keys_3",
+      "pass": true,
+      "output": "{\"name\":\"accuracy\",\"metric\":\"accuracy\",\"higher_is_better\":true}"
+    },
+    {
+      "id": "if_04",
+      "check": "one_sent_12w_leakage",
+      "pass": true,
+      "output": "Cross-validation repeatedly splits data into folds to estimate performance while limiting leakage."
+    },
+    {
+      "id": "if_05",
+      "check": "all_upper_short",
+      "pass": true,
+      "output": "TIME ORDER MATTERS: RANDOM SPLITS LEAK FUTURE INTO PAST, IGNORING TRENDS AND AUTO-CORRELATION, OVERSTATING SKILL."
+    },
+    {
+      "id": "if_06",
+      "check": "csv_4_lines",
+      "pass": true,
+      "output": "col,type\nage,numeric\ncountry,categorical\nsignup_date,datetime"
+    },
+    {
+      "id": "if_07",
+      "check": "no_z_25w",
+      "pass": false,
+      "output": ""
+    },
+    {
+      "id": "if_08",
+      "check": "exact_yes",
+      "pass": true,
+      "output": "YES"
+    },
+    {
+      "id": "if_09",
+      "check": "5_csv_lower",
+      "pass": true,
+      "output": "apple,banana,orange,grape,mango"
+    },
+    {
+      "id": "if_10",
+      "check": "python_fence_fn",
+      "pass": false,
+      "output": ""
+    }
+  ]
+}

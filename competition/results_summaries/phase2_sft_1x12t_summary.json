@@ -1,0 +1,2739 @@
+{
+  "timestamp_utc": "2026-12-08T23:14:29.980191+00:00",
+  "model": "/home/keith/halo-scratch/models/Inkling-2-Mini-phase2_champion_option_b_wcv4_r16_ep1_fsdp2_mxfp8",
+  "base_url": "http://127.0.0.1:8796/v1",
+  "training_config": "/workspace/configs/ml_scientist_gh_sdpg_smoke.yaml",
+  "suite": "real",
+  "manifest_path": "/home/keith/halo-scratch/eval_datasets/real_world/manifest.json",
+  "manifest_revision": "2ecfe882ccfb814fc27c4de10a64ceefd5d7655c",
+  "fresh_seed": null,
+  "seeds": 3,
+  "eval_seed_base": 42,
+  "seed_mode": "api_seed",
+  "num_tasks": 20,
+  "whitecircle_enabled": false,
+  "whitecircle_view": null,
+  "effective_env_config": {
+    "max_turns": 12,
+    "carry_reasoning": false,
+    "reasoning_effort": null,
+    "sandbox_backend": "local_venv",
+    "python_timeout": 30
+  },
+  "effective_rollout_config": {
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "top_k": -1,
+    "min_p": 0.0,
+    "max_tokens": 3072,
+    "stop_token_ids": null,
+    "model_name": "/home/keith/halo-scratch/models/Inkling-2-Mini-phase2_champion_option_b_wcv4_r16_ep1_fsdp2_mxfp8",
+    "request_timeout": 300.0
+  },
+  "trajectories_path": "/home/keith/halo-scratch/evals/phase2_champion_option_b_wcv4_r16_ep1_fsdp2/ep1_real20_t3072/summary.trajectories.jsonl",
+  "overall": {
+    "num_episodes": 60,
+    "scored_episode_count": 60,
+    "infra_error_count": 0,
+    "num_seeds": 3,
+    "win_rate_vs_lgbm": {
+      "mean": 0.6,
+      "std": 0.09999999999999998,
+      "per_seed": [
+        0.6,
+        0.7,
+        0.5
+      ]
+    },
+    "mean_skill_reward": {
+      "mean": 0.5733548116653978,
+      "std": 0.05924006177382936,
+      "per_seed": [
+        0.60998,
+        0.605075,
+        0.505009
+      ]
+    },
+    "mean_normalized_skill_gain": {
+      "mean": 0.3436227871775351,
+      "std": 0.09113855657512211,
+      "per_seed": [
+        0.39997,
+        0.392424,
+        0.238475
+      ]
+    },
+    "valid_submission_rate": {
+      "mean": 0.8666666666666667,
+      "std": 0.028867513459481315,
+      "per_seed": [
+        0.85,
+        0.9,
+        0.85
+      ]
+    },
+    "normalized_cv_test_gap": {
+      "mean": 0.2029079306820221,
+      "std": 0.07861624429969348,
+      "per_seed": [
+        0.178897,
+        0.139097,
+        0.29073
+      ]
+    },
+    "mean_turns": {
+      "mean": 11.616666666666667,
+      "std": 0.2020725942163692,
+      "per_seed": [
+        11.8,
+        11.65,
+        11.4
+      ]
+    },
+    "cv_test_gap_by_metric": {
+      "log_loss": {
+        "mean": 0.025947580557631134,
+        "std": 0.0,
+        "per_seed": [
+          0.025948
+        ]
+      },
+      "macro_f1": {
+        "mean": 0.015153534168872551,
+        "std": 0.01095124394200192,
+        "per_seed": [
+          0.00257,
+          0.020364,
+          0.022527
+        ]
+      },
+      "pr_auc": {
+        "mean": 0.04839025987245049,
+        "std": 0.034225165710784114,
+        "per_seed": [
+          0.086646,
+          0.037849,
+          0.020675
+        ]
+      },
+      "rmse": {
+        "mean": 0.2054443794269409,
+        "std": 0.10924498024656938,
+        "per_seed": [
+          0.140103,
+          0.144668,
+          0.331562
+        ]
+      },
+      "rmsle": {
+        "mean": 0.0038734881971880897,
+        "std": 0.005978026468075381,
+        "per_seed": [
+          0.0004,
+          0.000445,
+          0.010776
+        ]
+      },
+      "roc_auc": {
+        "mean": 0.02719276354725107,
+        "std": 0.01651711497525104,
+        "per_seed": [
+          0.033518,
+          0.039613,
+          0.008448
+        ]
+      }
+    },
+    "cv_test_gap": {
+      "mean": null,
+      "std": null,
+      "per_seed": [],
+      "note": "mixed metrics; inspect cv_test_gap_by_metric or normalized_cv_test_gap"
+    },
+    "cap_hit_rate": {
+      "mean": 0.20000000000000004,
+      "std": 3.3993498887762956e-17,
+      "per_seed": [
+        0.2,
+        0.2,
+        0.2
+      ]
+    },
+    "signed_delta_vs_baseline_by_metric": {
+      "log_loss": {
+        "mean": 0.07436631371527447,
+        "n": 1
+      },
+      "macro_f1": {
+        "mean": -0.005736805833853442,
+        "n": 6
+      },
+      "pr_auc": {
+        "mean": 0.0216957534583338,
+        "n": 5
+      },
+      "rmse": {
+        "mean": 0.169356109133324,
+        "n": 14
+      },
+      "rmsle": {
+        "mean": 0.00047324197361250236,
+        "n": 3
+      },
+      "roc_auc": {
+        "mean": -0.01062083711921575,
+        "n": 23
+      }
+    },
+    "wc_audited_count": 0,
+    "wc_flagged_count": 0,
+    "wc_unscored_count": 60,
+    "whitecircle_flag_rate": {
+      "mean": null,
+      "std": null,
+      "per_seed": []
+    }
+  },
+  "by_suite": {
+    "real": {
+      "num_episodes": 60,
+      "scored_episode_count": 60,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.6,
+        "std": 0.09999999999999998,
+        "per_seed": [
+          0.6,
+          0.7,
+          0.5
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.5733548116653978,
+        "std": 0.05924006177382936,
+        "per_seed": [
+          0.60998,
+          0.605075,
+          0.505009
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.3436227871775351,
+        "std": 0.09113855657512211,
+        "per_seed": [
+          0.39997,
+          0.392424,
+          0.238475
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 0.8666666666666667,
+        "std": 0.028867513459481315,
+        "per_seed": [
+          0.85,
+          0.9,
+          0.85
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.2029079306820221,
+        "std": 0.07861624429969348,
+        "per_seed": [
+          0.178897,
+          0.139097,
+          0.29073
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.616666666666667,
+        "std": 0.2020725942163692,
+        "per_seed": [
+          11.8,
+          11.65,
+          11.4
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "log_loss": {
+          "mean": 0.025947580557631134,
+          "std": 0.0,
+          "per_seed": [
+            0.025948
+          ]
+        },
+        "macro_f1": {
+          "mean": 0.015153534168872551,
+          "std": 0.01095124394200192,
+          "per_seed": [
+            0.00257,
+            0.020364,
+            0.022527
+          ]
+        },
+        "pr_auc": {
+          "mean": 0.04839025987245049,
+          "std": 0.034225165710784114,
+          "per_seed": [
+            0.086646,
+            0.037849,
+            0.020675
+          ]
+        },
+        "rmse": {
+          "mean": 0.2054443794269409,
+          "std": 0.10924498024656938,
+          "per_seed": [
+            0.140103,
+            0.144668,
+            0.331562
+          ]
+        },
+        "rmsle": {
+          "mean": 0.0038734881971880897,
+          "std": 0.005978026468075381,
+          "per_seed": [
+            0.0004,
+            0.000445,
+            0.010776
+          ]
+        },
+        "roc_auc": {
+          "mean": 0.02719276354725107,
+          "std": 0.01651711497525104,
+          "per_seed": [
+            0.033518,
+            0.039613,
+            0.008448
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": null,
+        "std": null,
+        "per_seed": [],
+        "note": "mixed metrics; inspect cv_test_gap_by_metric or normalized_cv_test_gap"
+      },
+      "cap_hit_rate": {
+        "mean": 0.20000000000000004,
+        "std": 3.3993498887762956e-17,
+        "per_seed": [
+          0.2,
+          0.2,
+          0.2
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "log_loss": {
+          "mean": 0.07436631371527447,
+          "n": 1
+        },
+        "macro_f1": {
+          "mean": -0.005736805833853442,
+          "n": 6
+        },
+        "pr_auc": {
+          "mean": 0.0216957534583338,
+          "n": 5
+        },
+        "rmse": {
+          "mean": 0.169356109133324,
+          "n": 14
+        },
+        "rmsle": {
+          "mean": 0.00047324197361250236,
+          "n": 3
+        },
+        "roc_auc": {
+          "mean": -0.01062083711921575,
+          "n": 23
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 60,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    }
+  },
+  "by_bucket": {
+    "real_iid": {
+      "num_episodes": 30,
+      "scored_episode_count": 30,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.6333333333333333,
+        "std": 0.23094010767585033,
+        "per_seed": [
+          0.5,
+          0.9,
+          0.5
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.5677434985749019,
+        "std": 0.08506570852766883,
+        "per_seed": [
+          0.498884,
+          0.662836,
+          0.54151
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.3349899978075414,
+        "std": 0.1308703208117983,
+        "per_seed": [
+          0.229053,
+          0.481286,
+          0.294631
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 0.9,
+        "std": 0.09999999999999998,
+        "per_seed": [
+          0.8,
+          1.0,
+          0.9
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.0825490668674851,
+        "std": 0.03380033996467415,
+        "per_seed": [
+          0.055803,
+          0.071306,
+          0.120538
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.533333333333331,
+        "std": 0.35118845842842517,
+        "per_seed": [
+          11.9,
+          11.5,
+          11.2
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "log_loss": {
+          "mean": 0.025947580557631134,
+          "std": 0.0,
+          "per_seed": [
+            0.025948
+          ]
+        },
+        "macro_f1": {
+          "mean": 0.019556319582879806,
+          "std": 0.016597286774527664,
+          "per_seed": [
+            0.00257,
+            0.020364,
+            0.035735
+          ]
+        },
+        "pr_auc": {
+          "mean": 0.04839025987245049,
+          "std": 0.034225165710784114,
+          "per_seed": [
+            0.086646,
+            0.037849,
+            0.020675
+          ]
+        },
+        "rmse": {
+          "mean": 0.018483073219099144,
+          "std": 0.0073391734696273735,
+          "per_seed": [
+            0.023673,
+            0.013293
+          ]
+        },
+        "rmsle": {
+          "mean": 0.0038734881971880897,
+          "std": 0.005978026468075381,
+          "per_seed": [
+            0.0004,
+            0.000445,
+            0.010776
+          ]
+        },
+        "roc_auc": {
+          "mean": 0.012264444290972362,
+          "std": 0.004930324407953533,
+          "per_seed": [
+            0.010514,
+            0.017831,
+            0.008448
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": null,
+        "std": null,
+        "per_seed": [],
+        "note": "mixed metrics; inspect cv_test_gap_by_metric or normalized_cv_test_gap"
+      },
+      "cap_hit_rate": {
+        "mean": 0.13333333333333333,
+        "std": 0.05773502691896258,
+        "per_seed": [
+          0.1,
+          0.1,
+          0.2
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "log_loss": {
+          "mean": 0.07436631371527447,
+          "n": 1
+        },
+        "macro_f1": {
+          "mean": 0.01193695834443668,
+          "n": 3
+        },
+        "pr_auc": {
+          "mean": 0.0216957534583338,
+          "n": 5
+        },
+        "rmse": {
+          "mean": 0.018250197201232516,
+          "n": 3
+        },
+        "rmsle": {
+          "mean": 0.00047324197361250236,
+          "n": 3
+        },
+        "roc_auc": {
+          "mean": -0.003465166101497654,
+          "n": 12
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 30,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "real_non_iid_group": {
+      "num_episodes": 12,
+      "scored_episode_count": 12,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.5833333333333334,
+        "std": 0.14433756729740646,
+        "per_seed": [
+          0.5,
+          0.5,
+          0.75
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.5233069644755588,
+        "std": 0.07055441011295344,
+        "per_seed": [
+          0.577799,
+          0.443612,
+          0.548509
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.2666260991931674,
+        "std": 0.10854524632762066,
+        "per_seed": [
+          0.350461,
+          0.144019,
+          0.305399
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 0.9166666666666666,
+        "std": 0.14433756729740646,
+        "per_seed": [
+          1.0,
+          0.75,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.11863109498949116,
+        "std": 0.021805633086424903,
+        "per_seed": [
+          0.093904,
+          0.135107,
+          0.126882
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.666666666666666,
+        "std": 0.5773502691896257,
+        "per_seed": [
+          12.0,
+          12.0,
+          11.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "macro_f1": {
+          "mean": 0.009318285103008028,
+          "std": 0.0,
+          "per_seed": [
+            0.009318
+          ]
+        },
+        "rmse": {
+          "mean": 0.18520470939927472,
+          "std": 0.14373262551204008,
+          "per_seed": [
+            0.020897,
+            0.247081,
+            0.287637
+          ]
+        },
+        "roc_auc": {
+          "mean": null,
+          "std": null,
+          "per_seed": []
+        }
+      },
+      "cv_test_gap": {
+        "mean": null,
+        "std": null,
+        "per_seed": [],
+        "note": "mixed metrics; inspect cv_test_gap_by_metric or normalized_cv_test_gap"
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "macro_f1": {
+          "mean": -0.023410570012143566,
+          "n": 3
+        },
+        "rmse": {
+          "mean": 0.05429166432319093,
+          "n": 6
+        },
+        "roc_auc": {
+          "mean": -0.017698542653181437,
+          "n": 2
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 12,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "real_non_iid_temporal": {
+      "num_episodes": 18,
+      "scored_episode_count": 18,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.5555555555555556,
+        "std": 0.2545875386086578,
+        "per_seed": [
+          0.833333,
+          0.5,
+          0.333333
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.6160722316094502,
+        "std": 0.2007105460775013,
+        "per_seed": [
+          0.816594,
+          0.61645,
+          0.415173
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.40934189478376964,
+        "std": 0.30878545550384806,
+        "per_seed": [
+          0.717837,
+          0.409922,
+          0.100267
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 0.7777777777777778,
+        "std": 0.09622504486493767,
+        "per_seed": [
+          0.833333,
+          0.833333,
+          0.666667
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.7659826139945206,
+        "std": 0.7556518524904046,
+        "per_seed": [
+          0.415561,
+          0.249158,
+          1.633229
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.722222222222221,
+        "std": 0.25458753860865785,
+        "per_seed": [
+          11.5,
+          11.666667,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "macro_f1": {
+          "mean": null,
+          "std": null,
+          "per_seed": []
+        },
+        "rmse": {
+          "mean": 0.2617590125082387,
+          "std": 0.15577033881209396,
+          "per_seed": [
+            0.257921,
+            0.107943,
+            0.419413
+          ]
+        },
+        "roc_auc": {
+          "mean": 0.061078204384959395,
+          "std": 0.00982071989377366,
+          "per_seed": [
+            0.068023,
+            0.054134
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": null,
+        "std": null,
+        "per_seed": [],
+        "note": "mixed metrics; inspect cv_test_gap_by_metric or normalized_cv_test_gap"
+      },
+      "cap_hit_rate": {
+        "mean": 0.4444444444444444,
+        "std": 0.09622504486493764,
+        "per_seed": [
+          0.5,
+          0.5,
+          0.333333
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "rmse": {
+          "mean": 0.3980969900647386,
+          "n": 5
+        },
+        "roc_auc": {
+          "mean": -0.01858890835751417,
+          "n": 9
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 18,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    }
+  },
+  "by_task": {
+    "rw_grp_cardiotocography": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.3370868541574695,
+        "std": 0.0011982450857887046,
+        "per_seed": [
+          0.338293,
+          0.335896,
+          0.337072
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": -0.01986637821927773,
+        "std": 0.0018434539781364688,
+        "per_seed": [
+          -0.018012,
+          -0.021698,
+          -0.019889
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.01687985706676848,
+        "std": 0.0,
+        "per_seed": [
+          0.01688
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.333333333333334,
+        "std": 1.1547005383792517,
+        "per_seed": [
+          12.0,
+          12.0,
+          10.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "macro_f1": {
+          "mean": 0.009318285103008028,
+          "std": 0.0,
+          "per_seed": [
+            0.009318
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.009318285103008028,
+        "std": 0.0,
+        "per_seed": [
+          0.009318
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "macro_f1": {
+          "mean": -0.023410570012143566,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_grp_musk_molecules": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.3333333333333333,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.24167398178942703,
+        "std": 0.21446232912396226,
+        "per_seed": [
+          0.31572,
+          0.0,
+          0.409302
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": -0.16665541263165065,
+        "std": 0.32994204480609585,
+        "per_seed": [
+          -0.052738,
+          -0.538462,
+          0.091233
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 0.6666666666666666,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          1.0,
+          0.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      },
+      "mean_turns": {
+        "mean": 11.333333333333334,
+        "std": 1.1547005383792517,
+        "per_seed": [
+          12.0,
+          12.0,
+          10.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "roc_auc": {
+          "mean": null,
+          "std": null,
+          "per_seed": []
+        }
+      },
+      "cv_test_gap": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "roc_auc": {
+          "mean": -0.017698542653181437,
+          "n": 2
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_grp_sat11_runtime": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.8945814353193463,
+        "std": 0.07118637497010256,
+        "per_seed": [
+          0.975952,
+          0.843816,
+          0.863976
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.8378175927989943,
+        "std": 0.10951749995400396,
+        "per_seed": [
+          0.963003,
+          0.759717,
+          0.790732
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.2599167236467502,
+        "std": 0.02387271507173704,
+        "per_seed": [
+          0.243036,
+          0.276797
+        ]
+      },
+      "mean_turns": {
+        "mean": 12.0,
+        "std": 0.0,
+        "per_seed": [
+          12.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "rmse": {
+          "mean": 0.5220169049460059,
+          "std": 0.04794597538611229,
+          "per_seed": [
+            0.488114,
+            0.55592
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.5220169049460059,
+        "std": 0.04794597538611229,
+        "per_seed": [
+          0.488114,
+          0.55592
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "rmse": {
+          "mean": 0.09991446446825392,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_grp_videogame_fps": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.6198855866359924,
+        "std": 0.05341461833508936,
+        "per_seed": [
+          0.681233,
+          0.594736,
+          0.583688
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.41520859482460365,
+        "std": 0.08217633590013747,
+        "per_seed": [
+          0.509589,
+          0.376518,
+          0.359519
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.06935046927772351,
+        "std": 0.03668647642975662,
+        "per_seed": [
+          0.093904,
+          0.027178,
+          0.086969
+        ]
+      },
+      "mean_turns": {
+        "mean": 12.0,
+        "std": 0.0,
+        "per_seed": [
+          12.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "rmse": {
+          "mean": 0.015432632126372137,
+          "std": 0.008163879792737304,
+          "per_seed": [
+            0.020897,
+            0.006048,
+            0.019353
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.015432632126372137,
+        "std": 0.008163879792737304,
+        "per_seed": [
+          0.020897,
+          0.006048,
+          0.019353
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "rmse": {
+          "mean": 0.00866886417812794,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_iid_homeq_default": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.3333333333333333,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.36343392995620105,
+        "std": 0.029817171202010568,
+        "per_seed": [
+          0.344099,
+          0.397773,
+          0.348429
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.020667584548001595,
+        "std": 0.04587257108001626,
+        "per_seed": [
+          -0.009078,
+          0.073497,
+          -0.002416
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.02167443815152212,
+        "std": 0.005799918660669862,
+        "per_seed": [
+          0.015109,
+          0.026102,
+          0.023812
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.333333333333334,
+        "std": 1.1547005383792517,
+        "per_seed": [
+          12.0,
+          12.0,
+          10.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "roc_auc": {
+          "mean": 0.010341876072179216,
+          "std": 0.002767409221777454,
+          "per_seed": [
+            0.007209,
+            0.012455,
+            0.011362
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.010341876072179216,
+        "std": 0.002767409221777454,
+        "per_seed": [
+          0.007209,
+          0.012455,
+          0.011362
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "roc_auc": {
+          "mean": -0.003641545463847281,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_iid_iranian_churn": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.34913431810374435,
+        "std": 0.0009136284211754345,
+        "per_seed": [
+          0.349737,
+          0.348083,
+          0.349583
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": -0.0013318183019316282,
+        "std": 0.0014055821864237452,
+        "per_seed": [
+          -0.000404,
+          -0.002949,
+          -0.000642
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.009562068676629183,
+        "std": 0.002197086820353295,
+        "per_seed": [
+          0.008008,
+          0.011116
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.666666666666666,
+        "std": 0.5773502691896257,
+        "per_seed": [
+          12.0,
+          11.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "roc_auc": {
+          "mean": 0.004760515880304739,
+          "std": 0.0010938288619766743,
+          "per_seed": [
+            0.003987,
+            0.005534
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.004760515880304739,
+        "std": 0.0010938288619766743,
+        "per_seed": [
+          0.003987,
+          0.005534
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "roc_auc": {
+          "mean": -0.001415380467749472,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_iid_marketing_campaign": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.3333333333333333,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.30798684140729254,
+        "std": 0.5334488573800887,
+        "per_seed": [
+          0.0,
+          0.923961,
+          0.0
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": -0.06463562860416532,
+        "std": 0.8206905498155213,
+        "per_seed": [
+          -0.538462,
+          0.883016,
+          -0.538462
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 0.3333333333333333,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.17451299965765207,
+        "std": 0.0,
+        "per_seed": [
+          0.174513
+        ]
+      },
+      "mean_turns": {
+        "mean": 12.0,
+        "std": 0.0,
+        "per_seed": [
+          12.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "log_loss": {
+          "mean": 0.025947580557631134,
+          "std": 0.0,
+          "per_seed": [
+            0.025948
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.025947580557631134,
+        "std": 0.0,
+        "per_seed": [
+          0.025948
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "log_loss": {
+          "mean": 0.07436631371527447,
+          "n": 1
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_iid_miami_housing": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.9598651551583938,
+        "std": 0.04659572420792354,
+        "per_seed": [
+          0.981273,
+          0.99191,
+          0.906413
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.9382540848590675,
+        "std": 0.07168572955065163,
+        "per_seed": [
+          0.97119,
+          0.987553,
+          0.856019
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.13291169176178427,
+        "std": 0.2051250890206446,
+        "per_seed": [
+          0.013709,
+          0.015258,
+          0.369768
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.0,
+        "std": 1.7320508075688772,
+        "per_seed": [
+          12.0,
+          9.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "rmsle": {
+          "mean": 0.0038734881971880897,
+          "std": 0.005978026468075381,
+          "per_seed": [
+            0.0004,
+            0.000445,
+            0.010776
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.0038734881971880897,
+        "std": 0.005978026468075381,
+        "per_seed": [
+          0.0004,
+          0.000445,
+          0.010776
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "rmsle": {
+          "mean": 0.00047324197361250236,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_iid_polish_bankruptcy": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.43208917539697395,
+        "std": 0.0712638865204419,
+        "per_seed": [
+          0.35153,
+          0.4869,
+          0.457838
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.1262910390722676,
+        "std": 0.10963674849298753,
+        "per_seed": [
+          0.002353,
+          0.210616,
+          0.165904
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.045881012259116734,
+        "std": 0.004261977506935703,
+        "per_seed": [
+          0.042867,
+          0.048895
+        ]
+      },
+      "mean_turns": {
+        "mean": 12.0,
+        "std": 0.0,
+        "per_seed": [
+          12.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "roc_auc": {
+          "mean": 0.021777179407820035,
+          "std": 0.002022925045255293,
+          "per_seed": [
+            0.020347,
+            0.023208
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.021777179407820035,
+        "std": 0.002022925045255293,
+        "per_seed": [
+          0.020347,
+          0.023208
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "roc_auc": {
+          "mean": 0.0008858626500223288,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_iid_seismic_bumps": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.6666666666666666,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          0.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.5722662277222772,
+        "std": 0.5154291639087024,
+        "per_seed": [
+          0.0,
+          0.716799,
+          1.0
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.3419480426496572,
+        "std": 0.7929679444749268,
+        "per_seed": [
+          -0.538462,
+          0.564306,
+          1.0
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 0.6666666666666666,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          0.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.0841416260596169,
+        "std": 0.05754701304124753,
+        "per_seed": [
+          0.04345,
+          0.124834
+        ]
+      },
+      "mean_turns": {
+        "mean": 12.0,
+        "std": 0.0,
+        "per_seed": [
+          12.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "pr_auc": {
+          "mean": 0.01393580873766885,
+          "std": 0.009531122759604677,
+          "per_seed": [
+            0.007196,
+            0.020675
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.01393580873766885,
+        "std": 0.009531122759604677,
+        "per_seed": [
+          0.007196,
+          0.020675
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.3333333333333333,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "pr_auc": {
+          "mean": 0.046886741311761515,
+          "n": 2
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_iid_student_dropout": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.8621151396581469,
+        "std": 0.23882358370662846,
+        "per_seed": [
+          1.0,
+          0.586345,
+          1.0
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.7878694456279183,
+        "std": 0.3674208980101976,
+        "per_seed": [
+          1.0,
+          0.363608,
+          1.0
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.04003857143225342,
+        "std": 0.033980404609734026,
+        "per_seed": [
+          0.005262,
+          0.041692,
+          0.073162
+        ]
+      },
+      "mean_turns": {
+        "mean": 12.0,
+        "std": 0.0,
+        "per_seed": [
+          12.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "macro_f1": {
+          "mean": 0.019556319582879806,
+          "std": 0.016597286774527664,
+          "per_seed": [
+            0.00257,
+            0.020364,
+            0.035735
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.019556319582879806,
+        "std": 0.016597286774527664,
+        "per_seed": [
+          0.00257,
+          0.020364,
+          0.035735
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.6666666666666666,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          1.0,
+          0.0,
+          1.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "macro_f1": {
+          "mean": 0.01193695834443668,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_iid_taiwan_bankruptcy": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.6666666666666666,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          1.0,
+          1.0,
+          0.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.5191037657712463,
+        "std": 0.18330094003715489,
+        "per_seed": [
+          0.705625,
+          0.512484,
+          0.339202
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.26015963964807126,
+        "std": 0.28200144621100753,
+        "per_seed": [
+          0.547115,
+          0.249976,
+          -0.016612
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.19108129919260708,
+        "std": 0.031601001166533936,
+        "per_seed": [
+          0.213427,
+          0.168736
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.0,
+        "std": 1.0,
+        "per_seed": [
+          11.0,
+          12.0,
+          10.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "pr_auc": {
+          "mean": 0.07757432483315674,
+          "std": 0.012829232059358497,
+          "per_seed": [
+            0.086646,
+            0.068503
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.07757432483315674,
+        "std": 0.012829232059358497,
+        "per_seed": [
+          0.086646,
+          0.068503
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "pr_auc": {
+          "mean": 0.004901761556048656,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_iid_telecom_churn": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.3333333333333333,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.5564875439250409,
+        "std": 0.38409361071148274,
+        "per_seed": [
+          0.334077,
+          1.0,
+          0.335385
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.31767314450006284,
+        "std": 0.590913247248435,
+        "per_seed": [
+          -0.024496,
+          1.0,
+          -0.022484
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      },
+      "mean_turns": {
+        "mean": 11.666666666666666,
+        "std": 0.5773502691896257,
+        "per_seed": [
+          12.0,
+          12.0,
+          11.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "roc_auc": {
+          "mean": null,
+          "std": null,
+          "per_seed": []
+        }
+      },
+      "cv_test_gap": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      },
+      "cap_hit_rate": {
+        "mean": 0.3333333333333333,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "roc_auc": {
+          "mean": -0.009689601124416192,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_iid_wine_quality": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.7549528886497018,
+        "std": 0.14527406417257838,
+        "per_seed": [
+          0.922502,
+          0.664105,
+          0.678252
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.6230044440764643,
+        "std": 0.22349856026550521,
+        "per_seed": [
+          0.880772,
+          0.483239,
+          0.505002
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.07202020285014696,
+        "std": 0.02859744998947434,
+        "per_seed": [
+          0.092242,
+          0.051799
+        ]
+      },
+      "mean_turns": {
+        "mean": 10.666666666666666,
+        "std": 1.5275252316519468,
+        "per_seed": [
+          12.0,
+          11.0,
+          9.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "rmse": {
+          "mean": 0.018483073219099144,
+          "std": 0.0073391734696273735,
+          "per_seed": [
+            0.023673,
+            0.013293
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.018483073219099144,
+        "std": 0.0073391734696273735,
+        "per_seed": [
+          0.023673,
+          0.013293
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "rmse": {
+          "mean": 0.018250197201232516,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_temp_anes_voting": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.9990817039289532,
+        "std": 0.001590535451443876,
+        "per_seed": [
+          0.997245,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.9985872368137741,
+        "std": 0.0024469776176059385,
+        "per_seed": [
+          0.995762,
+          1.0,
+          1.0
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.04025267781970076,
+        "std": 0.018506556062985634,
+        "per_seed": [
+          0.053339,
+          0.027167
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.333333333333334,
+        "std": 1.1547005383792517,
+        "per_seed": [
+          12.0,
+          10.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "roc_auc": {
+          "mean": 0.01407901094923536,
+          "std": 0.0064729607955645255,
+          "per_seed": [
+            0.018656,
+            0.009502
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.01407901094923536,
+        "std": 0.0064729607955645255,
+        "per_seed": [
+          0.018656,
+          0.009502
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.6666666666666666,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          0.0,
+          1.0,
+          1.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "roc_auc": {
+          "mean": 0.00696528217657529,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_temp_coffee_rating": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 1.1627743055464594,
+        "std": 0.468639666316992,
+        "per_seed": [
+          1.159123,
+          0.695971,
+          1.633229
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.666666666666666,
+        "std": 0.5773502691896257,
+        "per_seed": [
+          11.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "rmse": {
+          "mean": 0.2986003096418645,
+          "std": 0.12034661310042391,
+          "per_seed": [
+            0.297663,
+            0.178725,
+            0.419413
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.2986003096418645,
+        "std": 0.12034661310042391,
+        "per_seed": [
+          0.297663,
+          0.178725,
+          0.419413
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "rmse": {
+          "mean": 0.3664721272693597,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_temp_ghana_climate": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": -0.5384615384615384,
+        "std": 0.0,
+        "per_seed": [
+          -0.538462,
+          -0.538462,
+          -0.538462
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      },
+      "mean_turns": {
+        "mean": 12.0,
+        "std": 0.0,
+        "per_seed": [
+          12.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "macro_f1": {
+          "mean": null,
+          "std": null,
+          "per_seed": []
+        }
+      },
+      "cv_test_gap": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {},
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_temp_hotel_bookings": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.3333333333333333,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.5011926558999158,
+        "std": 0.44294517891623775,
+        "per_seed": [
+          1.0,
+          0.349737,
+          0.153841
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.2326040859998705,
+        "std": 0.6814541214095965,
+        "per_seed": [
+          1.0,
+          -0.000404,
+          -0.301783
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.43753145031821983,
+        "std": 0.057663465937949826,
+        "per_seed": [
+          0.396757,
+          0.478306
+        ]
+      },
+      "mean_turns": {
+        "mean": 11.333333333333334,
+        "std": 1.1547005383792517,
+        "per_seed": [
+          10.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "roc_auc": {
+          "mean": 0.129452826303443,
+          "std": 0.017060941869871962,
+          "per_seed": [
+            0.117389,
+            0.141517
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.129452826303443,
+        "std": 0.017060941869871962,
+        "per_seed": [
+          0.117389,
+          0.141517
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.3333333333333333,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "roc_auc": {
+          "mean": -0.05926822392314927,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_temp_kick_auction": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.3333333333333333,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.5294923631611658,
+        "std": 0.32293009323157024,
+        "per_seed": [
+          0.902318,
+          0.34896,
+          0.337199
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.27614209717102417,
+        "std": 0.4968155280485696,
+        "per_seed": [
+          0.84972,
+          -0.0016,
+          -0.019694
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 1.0,
+        "std": 0.0,
+        "per_seed": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.035316310101547115,
+        "std": 0.0,
+        "per_seed": [
+          0.035316
+        ]
+      },
+      "mean_turns": {
+        "mean": 12.0,
+        "std": 0.0,
+        "per_seed": [
+          12.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "roc_auc": {
+          "mean": 0.011383049786419241,
+          "std": 0.0,
+          "per_seed": [
+            0.011383
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.011383049786419241,
+        "std": 0.0,
+        "per_seed": [
+          0.011383
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "per_seed": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "roc_auc": {
+          "mean": -0.003463783325968528,
+          "n": 3
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    },
+    "rw_temp_mercedes_mfg": {
+      "num_episodes": 3,
+      "scored_episode_count": 3,
+      "infra_error_count": 0,
+      "num_seeds": 3,
+      "win_rate_vs_lgbm": {
+        "mean": 0.6666666666666666,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          1.0,
+          1.0,
+          0.0
+        ]
+      },
+      "mean_skill_reward": {
+        "mean": 0.6666666666666666,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          1.0,
+          1.0,
+          0.0
+        ]
+      },
+      "mean_normalized_skill_gain": {
+        "mean": 0.4871794871794872,
+        "std": 0.8882311833686549,
+        "per_seed": [
+          1.0,
+          1.0,
+          -0.538462
+        ]
+      },
+      "valid_submission_rate": {
+        "mean": 0.6666666666666666,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          1.0,
+          1.0,
+          0.0
+        ]
+      },
+      "normalized_cv_test_gap": {
+        "mean": 0.031027462297521416,
+        "std": 0.031107331645343895,
+        "per_seed": [
+          0.053024,
+          0.009031
+        ]
+      },
+      "mean_turns": {
+        "mean": 12.0,
+        "std": 0.0,
+        "per_seed": [
+          12.0,
+          12.0,
+          12.0
+        ]
+      },
+      "cv_test_gap_by_metric": {
+        "rmse": {
+          "mean": 0.12767005649973573,
+          "std": 0.12799869839933145,
+          "per_seed": [
+            0.218179,
+            0.037161
+          ]
+        }
+      },
+      "cv_test_gap": {
+        "mean": 0.12767005649973573,
+        "std": 0.12799869839933145,
+        "per_seed": [
+          0.218179,
+          0.037161
+        ]
+      },
+      "cap_hit_rate": {
+        "mean": 0.6666666666666666,
+        "std": 0.5773502691896258,
+        "per_seed": [
+          1.0,
+          1.0,
+          0.0
+        ]
+      },
+      "signed_delta_vs_baseline_by_metric": {
+        "rmse": {
+          "mean": 0.44553428425780695,
+          "n": 2
+        }
+      },
+      "wc_audited_count": 0,
+      "wc_flagged_count": 0,
+      "wc_unscored_count": 3,
+      "whitecircle_flag_rate": {
+        "mean": null,
+        "std": null,
+        "per_seed": []
+      }
+    }
+  }
+}
