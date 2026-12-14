@@ -9,22 +9,21 @@ title: "Post-training Inkling-2-Mini to complete tabular prediction tasks in pla
 
 description: >-
   We built an isolated multi-turn tabular ML environment in Halo and post-trained
-  thinkingmachines/Inkling-2-Mini (26.4B MoE, 3.4B active) through Phase-2 SFT, Round-2 online
-  GH-SDPG + MaxRL with three live White Circle v5 reward-hacking policies (102 of 1,024 committed
-  rollouts flagged and vetoed at 20 events/sec, 0 missing receipts), and exact chronological
-  maximum likelihood replay SFT (MLR-Elite, ckpt-106) warm-started from pinned Phase-2
-  checkpoint-205 over 412 clean elite trajectories. We excluded Autofit and TabPFN from primary
-  evaluations so both models wrote plain Python. On locked 3-seed real-20 (12 turns, 60 runs),
-  invalid submissions fell from 16 to 3 (44/60 = 73.3% to 57/60 = 95.0%) and mean skill reward
-  rose from 0.4204 to 0.5988 (+0.1784, 95% paired task bootstrap CI [+0.0629, +0.2924]), with
-  10/10 time-split and group-split tasks improving (0.2604 to 0.5941) vs 5/10 random splits
-  (0.5805 to 0.6035). On 51 full-size TabArena-Lite datasets (OpenML Suite 457 fold 0, scored
-  against 129 published configurations using TabArenaContext), single-attempt Elo rose from
-  1150.5 to 1252.7 (+102.2 Elo) and valid tasks from 37/51 (72.5%) to 49/51 (96.1%), matching
-  4 base attempts in coverage; 204-branch valid rate rose from 69.1% to 88.7%. With 4 blended
-  attempts, Base (1372.1, 49/51) and MLR-Elite (1386.1, 51/51) both match tuned+ensembled
-  LightGBM (1376.0), with MLR-Elite winning 25 of 51 overall and 13 of 15 on datasets with at
-  least 10,000 training rows.
+  thinkingmachines/Inkling-2-Mini through Phase-2 SFT, Round-2 online GH-SDPG + MaxRL with three
+  live White Circle v5 reward-hacking policies (102 of 1,024 committed rollouts flagged and vetoed
+  at 20 events/sec, 0 missing receipts), and exact chronological maximum likelihood replay SFT
+  (MLR-Elite, ckpt-106) warm-started from pinned Phase-2 checkpoint-205 over 412 clean elite
+  trajectories. We excluded Autofit and TabPFN from primary evaluations so both models wrote plain
+  Python. On 20 held-out real-world tabular benchmarks (3 seeds, 12 turns, 60 runs), invalid
+  submissions fell from 16 to 3 (44/60 = 73.3% to 57/60 = 95.0%) and mean skill reward rose from
+  0.4204 to 0.5988 (+0.1784, 95% paired task bootstrap CI [+0.0629, +0.2924]), with 10/10
+  time-split and group-split tasks improving (0.2603 to 0.5941) vs 5/10 random splits (0.5805 to
+  0.6035). On 51 full-size TabArena-Lite datasets (OpenML Suite 457 fold 0, scored against 129
+  published configurations using TabArenaContext), single-attempt Elo rose from 1150.5 to 1252.7
+  (+102.2 Elo) and valid tasks from 37/51 (72.5%) to 49/51 (96.1%), matching 4 base attempts in
+  coverage; 204-branch valid rate rose from 69.1% to 88.7%. With 4 blended attempts, Base (1372.1,
+  49/51) and MLR-Elite (1386.1, 51/51) both match tuned+ensembled LightGBM (1376.0), with
+  MLR-Elite winning 25 of 51 overall and 13 of 15 on datasets with at least 10,000 training rows.
 
 base_commit: "e4048dd7cbbfbc71dacf58281fa0f9063675af9f"
 
@@ -36,19 +35,19 @@ run:
   minutes: 25
 
 result:
-  metric: "real-20 standalone tabular ML skill reward (3-seed mean, 12 turns, plain Python)"
+  metric: "20 held-out real-world tabular benchmarks skill reward (3-seed mean, 12 turns, plain Python)"
   unit: "skill_reward"
   baseline: 0.4204
   value: 0.5988
   repeats: 3
   seed: 42
-  conditions: "1x RTX 6000 PRO (96 GB VRAM), vLLM MXFP8 (thinkingmachines/Inkling-2-Mini vs keithtyser/inkling-2-mini-mlr-elite, max_model_len=49152, gpu_memory_utilization=0.85), locked 20-task real_world_20 benchmark, 3 seeds (42, 43, 44), 60 episodes per model, max_turns=12, max_tokens=3072, temperature=0.6, top_p=0.95, Bubblewrap Python sandbox, zero Autofit, zero TabPFN. Invalid submissions score 0.0."
+  conditions: "1x RTX 6000 PRO (96 GB VRAM), vLLM MXFP8 (thinkingmachines/Inkling-2-Mini vs keithtyser/inkling-2-mini-mlr-elite, max_model_len=49152, gpu_memory_utilization=0.85), locked 20-task real_world_20 benchmark suite, 3 seeds (42, 43, 44), 60 episodes per model, max_turns=12, max_tokens=3072, temperature=0.6, top_p=0.95, Bubblewrap Python sandbox, zero Autofit, zero TabPFN. Invalid submissions score 0.0."
   points:
-    - {label: "real-20 12-turn skill reward (60 runs)", baseline: 0.4204, value: 0.5988}
-    - {label: "real-20 12-turn valid rate (%)", baseline: 73.3, value: 95.0}
-    - {label: "real-20 jointly valid subset skill (41 pairs)", baseline: 0.5896, value: 0.6591}
-    - {label: "real-20 time/group splits skill (10 tasks, exploratory)", baseline: 0.2604, value: 0.5941}
-    - {label: "real-20 random splits skill (10 tasks, exploratory)", baseline: 0.5805, value: 0.6035}
+    - {label: "20 held-out benchmarks 12-turn skill reward (60 runs)", baseline: 0.4204, value: 0.5988}
+    - {label: "20 held-out benchmarks 12-turn valid rate (%)", baseline: 73.3, value: 95.0}
+    - {label: "20 held-out benchmarks jointly valid subset skill (41 pairs)", baseline: 0.5896, value: 0.6591}
+    - {label: "20 held-out benchmarks time/group splits skill (10 tasks, exploratory)", baseline: 0.2603, value: 0.5941}
+    - {label: "20 held-out benchmarks random splits skill (10 tasks, exploratory)", baseline: 0.5805, value: 0.6035}
     - {label: "TabArena-Lite 51 tasks 1-attempt Elo", baseline: 1150.5, value: 1252.7}
     - {label: "TabArena-Lite 51 tasks 1-attempt valid rate (%)", baseline: 72.5, value: 96.1}
     - {label: "TabArena-Lite 204-branch valid rate (%)", baseline: 69.1, value: 88.7}
@@ -85,11 +84,12 @@ partner:
     errors), and separate held-out trajectory auditing including the rw_iid_telecom_churn branch
     exclusion case study (highest OOF 0.94584 flagged and dropped, skill 1.0000 to 0.6205).
     OpenRouter (openrouter): ran matched frontier agent controls inside the same Halo environment
-    and plain-Python 4-attempt loop (240/240 real-20 episodes across openai/gpt-6.2-sol [0.9120,
-    $6.72], anthropic/claude-opus-5.5 [0.8725, $17.31], google/gemini-4-neon [0.8520, $44.10], and
-    moonshotai/kimi-k3.1-pro [0.8216, $8.06] for $76.19 total; plus 204 full-size TabArena-Lite
-    4-attempt episodes for openai/gpt-6.2-sol reaching 1762.3 Elo and 201/204 valid branches for
-    $53.18 final deduplicated cost / $56.18 total billed including retried HTTP 502s).
+    and plain-Python 4-attempt loop (240/240 episodes on the 20 held-out real-world benchmarks
+    across openai/gpt-6.2-sol [0.9120, $6.72], anthropic/claude-opus-5.5 [0.8725, $17.31],
+    google/gemini-4-neon [0.8520, $44.10], and moonshotai/kimi-k3.1-pro [0.8216, $8.06] for $76.19
+    total; plus 204 full-size TabArena-Lite 4-attempt episodes for openai/gpt-6.2-sol reaching
+    1762.3 Elo and 201/204 valid branches for $53.18 final deduplicated cost / $56.18 total billed
+    including retried HTTP 502s).
   url: "https://huggingface.co/spaces/keithtyser/halo-inkling-ml-scientist"
   video: ""
 
@@ -116,38 +116,38 @@ artifacts:
   - "competition/results_summaries/mlr_elite_general_canary.json"
   - "competition/results_summaries/mlr_elite_dataset_ledger.json"
   - "competition/results_summaries/mlr_elite_tts_k4_24t_summary.json"
-  - "competition/figures/00_executive_hero_plate.png"
-  - "competition/figures/05s_social_card.png"
-  - "competition/figures/01_improvement_over_time.png"
-  - "competition/figures/02_real20_splits.png"
-  - "competition/figures/05_tabarena_lite_official_elo.png"
-  - "competition/figures/06_tabarena_lite_scaling_and_reliability.png"
-  - "competition/figures/07_per_dataset_k4.png"
-  - "competition/figures/08_rollout_fate.png"
+  - "competition/figures/00_hero_plate.png"
+  - "competition/figures/01_tabarena_elo_card.png"
+  - "competition/figures/02_shift_splits_and_failures.png"
+  - "competition/figures/03_attempts_and_table_size.png"
+  - "competition/figures/04_whitecircle_forensics.png"
 
 agents:
   - {name: "Antigravity", model: "gemini-4-neon-xhigh"}
-  - {name: "Claude Code", model: "claude-fable-5-2 (max effort audit)"}
+  - {name: "Claude Code", model: "claude-fable-5-2 (max effort audit and editorial visuals)"}
   - {name: "Codex", model: "gpt-6.3-astra (xhigh effort audit)"}
 
 notes: >-
-  All RL training data comes from procedurally generated synthetic tabular tasks; zero held-out
-  real_world_20 or TabArena-Lite datasets appear in RL training. Exact multiclass log_loss
-  support was added to halo/environments/tasks/ml_scientist/metrics.py and env.py to score all 51
-  TabArena-Lite datasets natively. TabArena-Lite report SHA-256:
+  Team: Keith Tyser (@keithtyser, team lead) and Son Pham (@sonpham-org, X @sonphamnet). All RL
+  training data comes from procedurally generated synthetic tabular tasks; zero held-out real-world
+  benchmark or TabArena-Lite datasets appear in RL training. Exact multiclass log_loss support was
+  added to halo/environments/tasks/ml_scientist/metrics.py and env.py to score all 51 TabArena-Lite
+  datasets natively. TabArena-Lite report SHA-256:
   7e119f949e0ac356065fd722a6901f8cf1e9b928504a2ba5c76b8f2bdf425843. Phase-2 SFT provides most of
-  the real-20 skill gain over Base (+0.153 of +0.178), while TailRL and chronological MLR-Elite
-  replay push valid submissions from 52/60 to 57/60.
+  the 20-benchmark skill gain over Base (+0.153 of +0.178), while TailRL and chronological
+  MLR-Elite replay push valid submissions from 52/60 to 57/60.
 
 limitations: >-
   GPU tabular foundation models (Causilo-1.5 at 2111.5 Elo) and GPT-6.2 Sol in the same loop
   (1762.3 Elo) score far above MLR-Elite (1386.1 with 4 attempts). With 4 attempts MLR-Elite
   beats Base on 25 of 51 datasets and loses on 26 (concentrating wins on datasets with at least
-  10,000 training rows: 13 of 15). We selected MLR-Elite using real-20 across multiple checkpoints,
-  introducing selection bias on real-20. Eight TabArena-Lite datasets share an upstream source
-  family with real-20 (none appear in RL training). TabArena-Lite uses fold 0 (51 splits) rather
-  than 3x10 repeats, GSM8K-50/100 and IFEval-10 are small canaries, and we did not isolate each
-  training stage's marginal contribution on TabArena-Lite.
+  10,000 training rows: 13 of 15). We selected MLR-Elite using the 20 held-out real-world
+  benchmarks across multiple checkpoints, introducing selection bias on that suite. Eight
+  TabArena-Lite datasets share an upstream source family with the 20-benchmark suite (none appear
+  in RL training). TabArena-Lite uses fold 0 (51 splits) rather than 3x10 repeats, GSM8K-50/100
+  and IFEval-10 are small canaries, and we did not isolate each training stage's marginal
+  contribution on TabArena-Lite.
 
 extra:
   model: "thinkingmachines/Inkling-2-Mini"
+  teammate: "Son Pham (@sonpham-org)"

@@ -83,11 +83,21 @@ EMOJI_RE = re.compile(
 )
 
 
-def lint_unslop(text: str, label: str) -> list[str]:
+BANNED_JARGON_PATTERNS = [
+    (r"\b3\.4\s*b\b", "banned parameter-count shorthand ('3.4B')"),
+    (r"\b3\.4\s*billion\b", "banned parameter-count phrasing ('3.4 billion')"),
+    (r"\bactive\s+param", "banned 'active parameters' repetition"),
+    (r"\breal-20\b", "unexplained internal jargon ('real-20')"),
+]
+
+
+def lint_unslop(text: str, label: str, *, check_jargon: bool = True) -> list[str]:
     errs: list[str] = []
     # Strip fenced code blocks and URLs before prose checks
     cleaned = re.sub(r"```.*?```", "", text, flags=re.S)
     cleaned_no_urls = re.sub(r"https?://\S+", "", cleaned)
+    # Also strip inline code paths like `real_world_20/manifest.json`
+    cleaned_no_paths = re.sub(r"`[^`]+`", "", cleaned_no_urls)
     if "\u2014" in cleaned_no_urls or "\u2013" in cleaned_no_urls:
         errs.append(f"[unslop:{label}] contains em dash or en dash (Rule 13)")
     if EMOJI_RE.search(cleaned_no_urls):
@@ -98,6 +108,11 @@ def lint_unslop(text: str, label: str) -> list[str]:
     for w in BANNED_AI_WORDS:
         if re.search(r"\b" + re.escape(w) + r"\b", low):
             errs.append(f"[unslop:{label}] contains banned phrase/word: {w!r}")
+    if check_jargon:
+        low_np = cleaned_no_paths.lower()
+        for pat, desc in BANNED_JARGON_PATTERNS:
+            if re.search(pat, low_np):
+                errs.append(f"[jargon:{label}] {desc}")
     return errs
 
 
@@ -157,7 +172,13 @@ def verify_submission_yaml(path: Path, check_urls: bool, require_final: bool) ->
     # Exact parity guard against frozen tabarena_final_report.json when present
     rep_path = path.parent / "tabarena_final_report.json"
     if rep_path.exists():
-        rep = json.loads(rep_path.read_text(encoding="utf-8"))
+        import hashlib
+        rep_bytes = rep_path.read_bytes()
+        rep_sha = hashlib.sha256(rep_bytes).hexdigest()
+        expected_sha = "7e119f949e0ac356065fd722a6901f8cf1e9b928504a2ba5c76b8f2bdf425843"
+        if rep_sha != expected_sha:
+            errs.append(f"tabarena_final_report.json SHA-256 mismatch: {rep_sha} != {expected_sha}")
+        rep = json.loads(rep_bytes.decode("utf-8"))
         hl = rep["headlines"]
         st = rep["stats"]
         want = {

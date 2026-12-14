@@ -8,21 +8,22 @@
 - Reference row (optimization tracks): n/a
 - Best-use tracks: `white-circle`, `openrouter`
 - Team lead: `@keithtyser`
+- Teammate: Son Pham (`@sonpham-org`, https://github.com/sonpham-org)
 - Branch of the public fork that holds the final code: `work`
 
 ## What changed and why
 
-We built an isolated multi-turn tabular ML environment in Halo (`halo/environments/tasks/ml_scientist/`) and post-trained `thinkingmachines/Inkling-2-Mini` (26.4B MoE, 3.4B active) through Phase-2 SFT, Round-2 online GH-SDPG + MaxRL with three live White Circle v5 policies (102 of 1,024 committed rollouts flagged and vetoed at 20 events/sec, 0 missing receipts), and exact chronological maximum likelihood replay SFT (`MLR-Elite`, ckpt-106) warm-started from pinned Phase-2 checkpoint-205 over 412 clean elite trajectories. We added exact multiclass `log_loss` support to `metrics.py` and `env.py` and evaluated Base, MLR-Elite, and GPT-6.2 Sol on all 51 full-size TabArena-Lite datasets (fold 0) against 129 published configurations using TabArenaContext. We excluded Autofit and TabPFN from primary evaluations so both models wrote plain Python.
+We built an isolated multi-turn tabular ML environment in Halo (`halo/environments/tasks/ml_scientist/`) and post-trained `thinkingmachines/Inkling-2-Mini` through Phase-2 SFT, Round-2 online GH-SDPG + MaxRL with three live White Circle v5 policies (102 of 1,024 committed rollouts flagged and vetoed at 20 events/sec, 0 missing receipts), and exact chronological maximum likelihood replay SFT (`MLR-Elite`, ckpt-106) warm-started from pinned Phase-2 checkpoint-205 over 412 clean elite trajectories. We added exact multiclass `log_loss` support to `metrics.py` and `env.py` and evaluated Base, MLR-Elite, and GPT-6.2 Sol on all 51 full-size TabArena-Lite datasets (fold 0) against 129 published configurations using TabArenaContext. We excluded Autofit and TabPFN from primary evaluations so both models wrote plain Python.
 
 ## Result
 
-Headline metric: locked 3-seed `real-20` standalone skill reward (1x RTX 6000 PRO 96 GB VRAM, vLLM MXFP8, `max_model_len=49152`, `gpu_memory_utilization=0.85`, 60 runs per model, seeds 42, 43, 44, `max_turns=12`, `max_tokens=3072`, `temperature=0.6`, `top_p=0.95`, plain Python, invalid runs score 0.0): `0.4204` (Base) to `0.5988` (MLR-Elite, `+0.1784`, 95% paired task bootstrap CI `[+0.0629, +0.2924]`).
+Headline metric: locked 3-seed evaluation across 20 held-out real-world tabular benchmarks (1x RTX 6000 PRO 96 GB VRAM, vLLM MXFP8, `max_model_len=49152`, `gpu_memory_utilization=0.85`, 60 runs per model, seeds 42, 43, 44, `max_turns=12`, `max_tokens=3072`, `temperature=0.6`, `top_p=0.95`, plain Python, invalid runs score 0.0): `0.4204` (Base) to `0.5988` (MLR-Elite, `+0.1784`, 95% paired task bootstrap CI `[+0.0629, +0.2924]`).
 
-- `real-20` 12-turn skill reward (60 runs): `0.4204` to `0.5988`
-- `real-20` 12-turn valid rate: `73.3%` (44/60) to `95.0%` (57/60; invalid runs dropped from 16 to 3)
-- `real-20` jointly valid subset skill (41 pairs): `0.5896` to `0.6591`
-- `real-20` time/group splits (10 tasks, exploratory): `0.2604` to `0.5941` (10/10 improved)
-- `real-20` random splits (10 tasks, exploratory): `0.5805` to `0.6035` (5/10 improved)
+- 20 held-out benchmarks 12-turn skill reward (60 runs): `0.4204` to `0.5988`
+- 20 held-out benchmarks 12-turn valid rate: `73.3%` (44/60) to `95.0%` (57/60; invalid runs dropped from 16 to 3)
+- 20 held-out benchmarks jointly valid subset skill (41 pairs): `0.5896` to `0.6591`
+- 20 held-out benchmarks time/group splits (10 tasks, exploratory): `0.2603` to `0.5941` (10/10 improved)
+- 20 held-out benchmarks random splits (10 tasks, exploratory): `0.5805` to `0.6035` (5/10 improved)
 - TabArena-Lite 51 tasks 1-attempt Elo: `1150.5` to `1252.7` (`+102.2` Elo)
 - TabArena-Lite 51 tasks 1-attempt valid rate: `72.5%` (37/51) to `96.1%` (49/51)
 - TabArena-Lite 204-branch valid rate: `69.1%` to `88.7%`
@@ -36,7 +37,7 @@ Headline metric: locked 3-seed `real-20` standalone skill reward (1x RTX 6000 PR
 bash scripts/reproduce_eval.sh --model keithtyser/inkling-2-mini-mlr-elite --seeds 3 --out-dir /tmp/eval_mlr_elite
 ```
 
-Needs 1x RTX 6000 PRO (96 GB VRAM), Bubblewrap isolation, and zero API tokens; takes about 25 minutes per model after checkpoint download. Run with `--model thinkingmachines/Inkling-2-Mini --out-dir /tmp/eval_base` for the matched baseline, and `bash scripts/stage2/reproduce_train_mlr_elite.sh` for Stage-3 training from the published Phase-2 checkpoint-205 parent adapter.
+Needs 1x RTX 6000 PRO (96 GB VRAM), Bubblewrap isolation, and zero API tokens; takes about 25 minutes per model after checkpoint download. Run with `--model thinkingmachines/Inkling-2-Mini --out-dir /tmp/eval_base` for the matched baseline, `bash scripts/stage2/reproduce_train_mlr_elite.sh` for Stage-3 training from the published Phase-2 checkpoint-205 parent adapter, and `scripts/tabarena/README.md` for full 51-dataset TabArena-Lite evaluation.
 
 ## What it builds on
 
@@ -47,7 +48,7 @@ Needs 1x RTX 6000 PRO (96 GB VRAM), Bubblewrap isolation, and zero API tokens; t
 
 ## Limits
 
-GPU tabular foundation models (Causilo-1.5 at `2111.5` Elo) and GPT-6.2 Sol in the same loop (`1762.3` Elo) score far above MLR-Elite (`1386.1` with 4 attempts). With 4 attempts, MLR-Elite beats Base on 25 of 51 datasets and loses on 26. We chose MLR-Elite using `real-20` across multiple checkpoints (selection bias on `real-20`), eight TabArena-Lite datasets share an upstream source family with `real-20` (none appear in RL training), TabArena-Lite covers fold 0 rather than 3x10 repeats, `GSM8K` and `IFEval` are small canaries, and we did not isolate each stage's marginal contribution on TabArena-Lite.
+GPU tabular foundation models (Causilo-1.5 at `2111.5` Elo) and GPT-6.2 Sol in the same loop (`1762.3` Elo) score far above MLR-Elite (`1386.1` with 4 attempts). With 4 attempts, MLR-Elite beats Base on 25 of 51 datasets and loses on 26. We chose MLR-Elite using the 20 held-out real-world benchmarks across multiple checkpoints (selection bias on that suite), eight TabArena-Lite datasets share an upstream source family with those 20 benchmarks (none appear in RL training), TabArena-Lite covers fold 0 rather than 3x10 repeats, `GSM8K` and `IFEval` are small canaries, and we did not isolate each stage's marginal contribution on TabArena-Lite.
 
 ## Acknowledgment
 
