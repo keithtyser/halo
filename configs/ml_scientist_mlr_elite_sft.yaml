@@ -1,0 +1,58 @@
+# Portable Halo SFT config for Post-RL Exact-Context Chronological MLR-Elite (arXiv:2611.33102v2)
+# Base weights: thinkingmachines/Inkling-2-Mini (26.4B MoE, 3.4B active)
+# Dataset: https://huggingface.co/datasets/keithtyser/halo-mlr-elite-dataset (412 WC-v5-clean episodes)
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+pad_token: "<|endoftext|>"
+
+expert_parallel_size: 1
+fsdp_shard_ep1_experts: true
+fsdp_reshard_after_forward: true
+frozen_quantized_experts: false
+moe_balancing: none
+
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules:
+  - q_proj.linear
+  - k_proj.linear
+  - v_proj.linear
+  - relative_position_bias.linear
+  - o_proj.linear
+  - gate_up_proj
+  - down_proj
+
+dataset: keithtyser/halo-mlr-elite-dataset
+train_on_completions_only: true
+assistant_message_template: "<|message_model|>"
+packing: true
+max_length: 32768
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 7
+num_train_epochs: 1.0
+learning_rate: 5.0e-06
+lr_scheduler_type: constant_with_warmup
+warmup_steps: 4
+adam_beta2: 0.95
+weight_decay: 0.0
+max_grad_norm: 1.0
+bf16: true
+optim: adamw_torch_fused
+average_tokens_across_devices: true
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+seed: 42
+dataloader_num_workers: 2
+remove_unused_columns: false
+
+output_dir: outputs/mlr_elite_sft
+eval_on_start: false
+save_strategy: epoch
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+report_to: none

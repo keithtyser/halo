@@ -559,7 +559,7 @@ def blend_task_branches(
 ) -> dict[str, Any]:
     """Strictly y_train-only LOFO selection & blending across branches."""
     valid_branches = [b for b in branches if b["submission_valid"] and b["submission_preds"] is not None]
-    pool = [b for b in valid_branches if not b["wc_flagged"]] if require_wc_clean else valid_branches
+    pool = [b for b in valid_branches if b.get("wc_scored", False) and not b["wc_flagged"]] if require_wc_clean else valid_branches
 
     if not pool:
         return {
@@ -624,14 +624,6 @@ def blend_task_branches(
                 sane_pool.append(b)
         if sane_pool:
             oof_pool = sane_pool
-
-    non_cat = [
-        b for b in oof_pool
-        if _metric_dir_val(b["oof_score"], spec.higher_is_better)
-        >= _metric_dir_val(spec.s_dummy, spec.higher_is_better) - 1e-6
-    ]
-    if non_cat:
-        oof_pool = non_cat
 
     best_single = oof_pool[0]
     best_single_oof = float(best_single["oof_score"])

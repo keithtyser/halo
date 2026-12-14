@@ -86,6 +86,43 @@ def log_loss(y_true: np.ndarray, y_pred: np.ndarray, eps: float = 1e-15) -> floa
     return _require_finite_score("log_loss", score)
 
 
+def multiclass_log_loss(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    *,
+    class_labels: Sequence[int] | None = None,
+    eps: float = 1e-15,
+) -> float:
+    """Exact multiclass log loss (matches sklearn/AutoGluon/TabArena: row-renormalize + clip [1e-15, 1-1e-15])."""
+    yt = np.asarray(y_true, dtype=np.float64).ravel()
+    yp = np.asarray(y_pred, dtype=np.float64)
+    if yt.size == 0 or yp.ndim != 2 or yp.shape[0] != yt.size:
+        raise ValueError(f"multiclass_log_loss shape mismatch: y_true={yt.shape}, y_pred={yp.shape}")
+    if not np.all(np.isfinite(yt)) or not np.all(np.isfinite(yp)):
+        raise ValueError("multiclass_log_loss received non-finite values")
+    if float(np.min(yp)) < -1e-6:
+        raise ValueError(f"multiclass_log_loss received negative probabilities: min={float(np.min(yp)):.4g}")
+    probs = np.clip(yp, 0.0, None)
+    row_sums = probs.sum(axis=1, keepdims=True)
+    if np.any(row_sums <= 1e-12):
+        raise ValueError("multiclass_log_loss received zero-sum probability row")
+    probs = probs / row_sums
+    probs = np.clip(probs, eps, 1.0 - eps)
+    # AutoGluon/sklearn clip then renormalize or extract true class prob after row-norm + clip:
+    # TabArena _fast_log_loss clips true_class_prob to [1e-15, 1-1e-15] after pre-normalized probs.
+    yt_int = np.rint(yt).astype(np.int64)
+    if class_labels is not None:
+        label_to_col = {int(lbl): idx for idx, lbl in enumerate(class_labels)}
+        col_idx = np.array([label_to_col[int(v)] for v in yt_int], dtype=np.int64)
+    else:
+        col_idx = yt_int
+    if int(np.min(col_idx)) < 0 or int(np.max(col_idx)) >= probs.shape[1]:
+        raise ValueError(f"multiclass_log_loss class index out of bounds for C={probs.shape[1]}")
+    true_p = probs[np.arange(yt.size), col_idx]
+    score = float(-np.mean(np.log(true_p)))
+    return _require_finite_score("log_loss", score)
+
+
 def rmse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     """Root Mean Squared Error."""
     yt, yp = _validate_pair(y_true, y_pred)
@@ -192,6 +229,8 @@ def evaluate_metric(
     if spec.name == "macro_f1":
         resolved_type = task_type or spec.task_type
         return macro_f1(y_true, y_pred, task_type=resolved_type, class_labels=class_labels)
+    if spec.name == "log_loss" and (task_type == "multiclass" or np.asarray(y_pred).ndim == 2):
+        return multiclass_log_loss(y_true, y_pred, class_labels=class_labels)
     return spec.fn(y_true, y_pred)
 
 

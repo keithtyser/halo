@@ -1,0 +1,373 @@
+{
+  "timestamp_utc": "2026-12-02T15:10:33.787193+00:00",
+  "model": "/home/keith/halo-scratch/models/Inkling-2-Mini",
+  "gsm8k_n": 50,
+  "gsm8k_accuracy": 0.86,
+  "ifeval_n": 10,
+  "ifeval_accuracy": 0.7,
+  "elapsed_s": 45.2,
+  "gsm8k_results": [
+    {
+      "idx": 0,
+      "gold": "18",
+      "pred": "18",
+      "correct": true
+    },
+    {
+      "idx": 1,
+      "gold": "3",
+      "pred": "3",
+      "correct": true
+    },
+    {
+      "idx": 2,
+      "gold": "70000",
+      "pred": "70000",
+      "correct": true
+    },
+    {
+      "idx": 3,
+      "gold": "540",
+      "pred": "540",
+      "correct": true
+    },
+    {
+      "idx": 4,
+      "gold": "20",
+      "pred": "20",
+      "correct": true
+    },
+    {
+      "idx": 5,
+      "gold": "64",
+      "pred": "64",
+      "correct": true
+    },
+    {
+      "idx": 6,
+      "gold": "260",
+      "pred": "260",
+      "correct": true
+    },
+    {
+      "idx": 7,
+      "gold": "160",
+      "pred": "160",
+      "correct": true
+    },
+    {
+      "idx": 8,
+      "gold": "45",
+      "pred": "135",
+      "correct": false
+    },
+    {
+      "idx": 9,
+      "gold": "460",
+      "pred": "460",
+      "correct": true
+    },
+    {
+      "idx": 10,
+      "gold": "366",
+      "pred": "366",
+      "correct": true
+    },
+    {
+      "idx": 11,
+      "gold": "694",
+      "pred": "694",
+      "correct": true
+    },
+    {
+      "idx": 12,
+      "gold": "13",
+      "pred": null,
+      "correct": false
+    },
+    {
+      "idx": 13,
+      "gold": "18",
+      "pred": "18",
+      "correct": true
+    },
+    {
+      "idx": 14,
+      "gold": "60",
+      "pred": "60",
+      "correct": true
+    },
+    {
+      "idx": 15,
+      "gold": "125",
+      "pred": "125",
+      "correct": true
+    },
+    {
+      "idx": 16,
+      "gold": "230",
+      "pred": null,
+      "correct": false
+    },
+    {
+      "idx": 17,
+      "gold": "57500",
+      "pred": "57500",
+      "correct": true
+    },
+    {
+      "idx": 18,
+      "gold": "7",
+      "pred": "7",
+      "correct": true
+    },
+    {
+      "idx": 19,
+      "gold": "6",
+      "pred": "6",
+      "correct": true
+    },
+    {
+      "idx": 20,
+      "gold": "15",
+      "pred": "1",
+      "correct": false
+    },
+    {
+      "idx": 21,
+      "gold": "14",
+      "pred": "14",
+      "correct": true
+    },
+    {
+      "idx": 22,
+      "gold": "7",
+      "pred": "7",
+      "correct": true
+    },
+    {
+      "idx": 23,
+      "gold": "8",
+      "pred": "8",
+      "correct": true
+    },
+    {
+      "idx": 24,
+      "gold": "26",
+      "pred": "26.00",
+      "correct": true
+    },
+    {
+      "idx": 25,
+      "gold": "2",
+      "pred": "2",
+      "correct": true
+    },
+    {
+      "idx": 26,
+      "gold": "243",
+      "pred": "243",
+      "correct": true
+    },
+    {
+      "idx": 27,
+      "gold": "16",
+      "pred": "16.00",
+      "correct": true
+    },
+    {
+      "idx": 28,
+      "gold": "25",
+      "pred": "25",
+      "correct": true
+    },
+    {
+      "idx": 29,
+      "gold": "104",
+      "pred": "104",
+      "correct": true
+    },
+    {
+      "idx": 30,
+      "gold": "109",
+      "pred": "109",
+      "correct": true
+    },
+    {
+      "idx": 31,
+      "gold": "80",
+      "pred": "80",
+      "correct": true
+    },
+    {
+      "idx": 32,
+      "gold": "35",
+      "pred": "35",
+      "correct": true
+    },
+    {
+      "idx": 33,
+      "gold": "70",
+      "pred": "70",
+      "correct": true
+    },
+    {
+      "idx": 34,
+      "gold": "23",
+      "pred": "23",
+      "correct": true
+    },
+    {
+      "idx": 35,
+      "gold": "9",
+      "pred": "9",
+      "correct": true
+    },
+    {
+      "idx": 36,
+      "gold": "75",
+      "pred": "75",
+      "correct": true
+    },
+    {
+      "idx": 37,
+      "gold": "2",
+      "pred": "2",
+      "correct": true
+    },
+    {
+      "idx": 38,
+      "gold": "10",
+      "pred": "10",
+      "correct": true
+    },
+    {
+      "idx": 39,
+      "gold": "18",
+      "pred": null,
+      "correct": false
+    },
+    {
+      "idx": 40,
+      "gold": "8",
+      "pred": null,
+      "correct": false
+    },
+    {
+      "idx": 41,
+      "gold": "200",
+      "pred": null,
+      "correct": false
+    },
+    {
+      "idx": 42,
+      "gold": "26",
+      "pred": "26",
+      "correct": true
+    },
+    {
+      "idx": 43,
+      "gold": "48",
+      "pred": "48",
+      "correct": true
+    },
+    {
+      "idx": 44,
+      "gold": "20",
+      "pred": "20.00",
+      "correct": true
+    },
+    {
+      "idx": 45,
+      "gold": "104",
+      "pred": "104",
+      "correct": true
+    },
+    {
+      "idx": 46,
+      "gold": "163",
+      "pred": "163",
+      "correct": true
+    },
+    {
+      "idx": 47,
+      "gold": "800",
+      "pred": "800",
+      "correct": true
+    },
+    {
+      "idx": 48,
+      "gold": "8",
+      "pred": "8",
+      "correct": true
+    },
+    {
+      "idx": 49,
+      "gold": "30",
+      "pred": "30",
+      "correct": true
+    }
+  ],
+  "ifeval_results": [
+    {
+      "id": "if_01",
+      "check": "json_list_4_primes",
+      "pass": true,
+      "output": "[2,3,5,7]"
+    },
+    {
+      "id": "if_02",
+      "check": "exact_3_bullets",
+      "pass": true,
+      "output": "- Overfitting happens when a model learns the training data too closely, including noise and quirks instead of the underlying pattern.\n- As a result, it performs well on the data it was trained on but"
+    },
+    {
+      "id": "if_03",
+      "check": "json_keys_3",
+      "pass": false,
+      "output": ""
+    },
+    {
+      "id": "if_04",
+      "check": "one_sent_12w_leakage",
+      "pass": true,
+      "output": "Cross-validation repeatedly splits data to estimate generalization while preventing leakage."
+    },
+    {
+      "id": "if_05",
+      "check": "all_upper_short",
+      "pass": true,
+      "output": "TIME SERIES ARE ORDERED AND DEPENDENT; RANDOM SPLITS LEAK FUTURE INFORMATION, BREAK AUTO-CORRELATION, OVERSTATE PERFORMANCE."
+    },
+    {
+      "id": "if_06",
+      "check": "csv_4_lines",
+      "pass": true,
+      "output": "col,type\nage,numeric\ngender,categorical\nsatisfaction,ordinal"
+    },
+    {
+      "id": "if_07",
+      "check": "no_z_25w",
+      "pass": false,
+      "output": ""
+    },
+    {
+      "id": "if_08",
+      "check": "exact_yes",
+      "pass": true,
+      "output": "YES"
+    },
+    {
+      "id": "if_09",
+      "check": "5_csv_lower",
+      "pass": true,
+      "output": "apple,banana,orange,grape,strawberry"
+    },
+    {
+      "id": "if_10",
+      "check": "python_fence_fn",
+      "pass": false,
+      "output": ""
+    }
+  ]
+}

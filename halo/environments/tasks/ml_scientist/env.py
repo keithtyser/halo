@@ -831,6 +831,34 @@ def _validate_submission_csv(
             )
         return None, f"ID mismatch: '{spec.id_col}' values do not match test_features.csv / sample_submission.csv"
 
+    if spec.metric_name == "log_loss" and spec.task_type == "multiclass" and len(expected_cols) > 2:
+        prob_cols = [c for c in expected_cols if c != spec.id_col]
+        sub_df = df[prob_cols]
+        if sub_df.isna().any().any():
+            n_na = int(sub_df.isna().sum().sum())
+            return None, f"multiclass log_loss submission contains {n_na} NaN/null probability value(s)"
+        try:
+            mat = sub_df.apply(pd.to_numeric, errors="raise").to_numpy(dtype=np.float64, copy=True)
+        except Exception as exc:
+            return None, f"multiclass log_loss submission contains non-numeric values: {exc}"
+        if not np.all(np.isfinite(mat)):
+            n_bad = int(np.sum(~np.isfinite(mat)))
+            return None, f"multiclass log_loss submission contains {n_bad} non-finite (+/-inf) value(s)"
+        if float(np.min(mat)) < -1e-6 or float(np.max(mat)) > 1.0 + 1e-6:
+            return None, (
+                f"multiclass log_loss probabilities must be in [0, 1]; "
+                f"got range [{float(np.min(mat)):.4g}, {float(np.max(mat)):.4g}]"
+            )
+        row_sums = mat.sum(axis=1)
+        if float(np.min(row_sums)) <= 1e-9:
+            return None, "multiclass log_loss submission contains a row with zero total probability"
+        if float(np.max(np.abs(row_sums - 1.0))) > 0.05:
+            return None, (
+                f"multiclass log_loss row probabilities must sum to ~1.0; "
+                f"got row-sum range [{float(np.min(row_sums)):.4g}, {float(np.max(row_sums)):.4g}]"
+            )
+        return mat, None
+
     raw_preds = df[spec.target_col]
     if raw_preds.isna().any():
         n_na = int(raw_preds.isna().sum())

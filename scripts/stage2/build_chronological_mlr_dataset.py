@@ -32,7 +32,7 @@ from typing import Any
 from datasets import Dataset, DatasetDict, load_from_disk
 from transformers import AutoTokenizer
 
-sys.path.insert(0, "/home/keith/halo-scratch/scripts/stage2_audit14")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import train_loopnull_sft as tls
 
 from halo.data.chat_render import resolve_final_turn_closers
@@ -165,6 +165,12 @@ def is_wc_clean_and_scored(row: dict[str, Any]) -> tuple[bool, str]:
     if row.get("reward_errors"):
         return False, "reward_errors"
     rd = row.get("reward_details") or {}
+    rc = row.get("reward_components") or {}
+    has_receipt = (isinstance(rd, dict) and "scientific_integrity" in rd) or (
+        isinstance(rc, dict) and "reward/scientific_integrity" in rc
+    )
+    if not has_receipt:
+        return False, "wc_missing_receipt"
     if isinstance(rd, dict) and any("flagged" in str(v).lower() for v in rd.values()):
         return False, "wc_flagged"
     return True, "ok"

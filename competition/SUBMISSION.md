@@ -1,45 +1,54 @@
 # Submission
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: `ft-inkling`
+- Model: `thinkingmachines/Inkling-2-Mini`
+- Category (optimization tracks): n/a
+- Reference row (optimization tracks): n/a
+- Best-use tracks: `white-circle`, `openrouter`
+- Team lead: `@keithtyser`
+- Branch of the public fork that holds the final code: `work`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+We built an isolated multi-turn tabular ML environment in Halo (`halo/environments/tasks/ml_scientist/`) and post-trained `thinkingmachines/Inkling-2-Mini` (26.4B MoE, 3.4B active) through Phase-2 SFT, Round-2 online GH-SDPG + MaxRL with three live White Circle v5 policies (102 of 1,024 committed rollouts flagged and vetoed at 20 events/sec, 0 missing receipts), and exact chronological maximum likelihood replay SFT (`MLR-Elite`, ckpt-106) warm-started from pinned Phase-2 checkpoint-205 over 412 clean elite trajectories. We added exact multiclass `log_loss` support to `metrics.py` and `env.py` and evaluated Base, MLR-Elite, and GPT-6.2 Sol on all 51 full-size TabArena-Lite datasets (fold 0) against 129 published configurations using TabArenaContext. We excluded Autofit and TabPFN from primary evaluations so both models wrote plain Python.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Headline metric: locked 3-seed `real-20` standalone skill reward (1x RTX 6000 PRO 96 GB VRAM, vLLM MXFP8, `max_model_len=49152`, `gpu_memory_utilization=0.85`, 60 runs per model, seeds 42, 43, 44, `max_turns=12`, `max_tokens=3072`, `temperature=0.6`, `top_p=0.95`, plain Python, invalid runs score 0.0): `0.4204` (Base) to `0.5988` (MLR-Elite, `+0.1784`, 95% paired task bootstrap CI `[+0.0629, +0.2924]`).
+
+- `real-20` 12-turn skill reward (60 runs): `0.4204` to `0.5988`
+- `real-20` 12-turn valid rate: `73.3%` (44/60) to `95.0%` (57/60; invalid runs dropped from 16 to 3)
+- `real-20` jointly valid subset skill (41 pairs): `0.5896` to `0.6591`
+- `real-20` time/group splits (10 tasks, exploratory): `0.2604` to `0.5941` (10/10 improved)
+- `real-20` random splits (10 tasks, exploratory): `0.5805` to `0.6035` (5/10 improved)
+- TabArena-Lite 51 tasks 1-attempt Elo: `1150.5` to `1252.7` (`+102.2` Elo)
+- TabArena-Lite 51 tasks 1-attempt valid rate: `72.5%` (37/51) to `96.1%` (49/51)
+- TabArena-Lite 204-branch valid rate: `69.1%` to `88.7%`
+- TabArena-Lite 51 tasks 4-attempt Elo: `1372.1` (49/51) to `1386.1` (51/51; tuned+ensembled LightGBM is `1376.0`; 25 of 51 wins overall and 13 of 15 on datasets with at least 10,000 training rows)
+- `GSM8K` matched 50-item accuracy: `86.0%` to `92.0%`
+- `IFEval` 10-item accuracy: `70.0%` to `80.0%`
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+bash scripts/reproduce_eval.sh --model keithtyser/inkling-2-mini-mlr-elite --seeds 3 --out-dir /tmp/eval_mlr_elite
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Needs 1x RTX 6000 PRO (96 GB VRAM), Bubblewrap isolation, and zero API tokens; takes about 25 minutes per model after checkpoint download. Run with `--model thinkingmachines/Inkling-2-Mini --out-dir /tmp/eval_base` for the matched baseline, and `bash scripts/stage2/reproduce_train_mlr_elite.sh` for Stage-3 training from the published Phase-2 checkpoint-205 parent adapter.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- Halo 1.3.0 (https://github.com/whitecircle/halo)
+- Inkling-2-Mini (https://huggingface.co/thinkingmachines/Inkling-2-Mini)
+- TabArena v0.1 / OpenML Suite 457 (https://github.com/autogluon/tabarena)
+- Reinforcement Learning Can Be Recovered From Its Own Rollouts, Sheng et al. (https://arxiv.org/abs/2611.33102v2) - extended with multi-turn tool rollouts, live White Circle v5 policy filtering, and elite reward thresholding
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+GPU tabular foundation models (Causilo-1.5 at `2111.5` Elo) and GPT-6.2 Sol in the same loop (`1762.3` Elo) score far above MLR-Elite (`1386.1` with 4 attempts). With 4 attempts, MLR-Elite beats Base on 25 of 51 datasets and loses on 26. We chose MLR-Elite using `real-20` across multiple checkpoints (selection bias on `real-20`), eight TabArena-Lite datasets share an upstream source family with `real-20` (none appear in RL training), TabArena-Lite covers fold 0 rather than 3x10 repeats, `GSM8K` and `IFEval` are small canaries, and we did not isolate each stage's marginal contribution on TabArena-Lite.
 
 ## Acknowledgment
 
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
-
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: @keithtyser, 2026-12-13

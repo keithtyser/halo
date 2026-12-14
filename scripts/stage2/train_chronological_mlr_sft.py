@@ -28,7 +28,7 @@ from safetensors import safe_open
 from torch.utils.data import DataLoader, Subset
 from transformers import TrainerCallback
 
-sys.path.insert(0, "/home/keith/halo-scratch/scripts/stage2_audit14")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import train_expert_attn_sft_ep2 as base_sft
 
 from halo.checkpoint.adapters import is_expert_lora_key
